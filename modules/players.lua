@@ -1,0 +1,221 @@
+Warfront = Warfront or {}
+
+local WF = Warfront
+
+-- Who plays Warfront right now. Two sources, both about the shared Warfront
+-- channel, which holds players of the two factions:
+--   * the member list: ListChannelByName asks the server, which answers with
+--     CHAT_MSG_CHANNEL_LIST lines (text "name, *name, @name"). Asked only
+--     while the Players page is open; the client has no channel roster API;
+--   * the players heard: every Warfront line on the channel carries its
+--     author's name, race and class, written by the server. They stay listed
+--     HEARD_TTL s, so the page also works where no list comes back.
+-- Faction and class are known for the players heard only. Display only.
+local Players = {
+  CHANNEL = "Warfront",
+  -- A new request while the page is open; never more than one per MIN_GAP.
+  REFRESH = 30,
+  MIN_GAP = 5,
+  -- The answer to one request may take several lines, this close together.
+  BATCH_GAP = 3,
+  HEARD_TTL = 900,
+  -- The sources are merged at most every READ_GAP s, at least every MERGE_GAP s.
+  READ_GAP = 1,
+  MERGE_GAP = 5,
+  MAX_NAMES = 500,
+  names = {},
+  -- name -> "group" | "guild" for players known beyond the channel.
+  tags = {},
+  -- name -> { faction, class } of the players heard.
+  info = {},
+  heard = {}, -- name -> time of the last line
+  heardCount = 0,
+  listed = {}, -- name -> true, from the last member list
+  listAt = nil,
+  me = nil,
+  count = 0,
+  updatedAt = nil,
+  requestedAt = nil,
+  readAt = nil,
+  dirty = true,
+  requests = 0,
+  answers = 0,
+}
+
+WF.Players = Players
+
+local SIDES = { A = "Alliance", H = "Horde" }
+
+local function GetGlobal(name)
+  if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
+  return _G and _G[name] or nil
+end
+
+local function Now()
+  return WF.Now and WF.Now() or GetTime()
+end
+
+-- True for our channel's name, bare or numbered ("7. Warfront").
+function Players.IsChannel(value)
+  if type(value) ~= "string" then return false end
+  value = string.match(value, "^%d+%.%s*(.+)$") or value
+  return string.lower(value) == string.lower(Players.CHANNEL)
+end
+
+-- A character name without the channel marks, links and colours around it.
+function Players.CleanName(name)
+  if type(name) ~= "string" then return nil end
+  name = string.gsub(name, "|H.-|h", "")
+  name = string.gsub(name, "|h", "")
+  name = string.gsub(name, "|c%x%x%x%x%x%x%x%x", "")
+  name = string.gsub(name, "|r", "")
+  name = string.gsub(name, "^[%s%*@#%[%(]+", "")
+  name = string.gsub(name, "[%s%]%),%.]+$", "")
+  if string.len(name) < 2 or string.len(name) > 48 or string.find(name, "[%d%c|:]") then return nil end
+  return name
+end
+
+local function MyName()
+  local unitName = GetGlobal("UnitName")
+  return type(unitName) == "function" and Players.CleanName((unitName("player"))) or nil
+end
+
+function Players:Joined()
+  local p2p = WF.P2PTest
+  if not p2p or type(p2p.ChannelJoined) ~= "function" then return false end
+  local ok, joined = pcall(p2p.ChannelJoined)
+  return ok and joined and true or false
+end
+
+-- One Warfront line of the channel, from `sender` (modules/transport.lua).
+function Players:Heard(sender, side, class, now)
+  local name = Players.CleanName(sender)
+  if not name then return end
+  if not self.heard[name] then
+    if self.heardCount >= self.MAX_NAMES then return end
+    self.heardCount = self.heardCount + 1
+    self.dirty = true
+  end
+  self.heard[name] = now or Now()
+  local info = self.info[name]
+  if not info then
+    info = {}
+    self.info[name] = info
+  end
+  info.faction = SIDES[side] or info.faction
+  if type(class) == "string" and class ~= "" then info.class = string.upper((string.gsub(class, "%s", ""))) end
+end
+
+-- One line of the member list.
+function Players:OnList(text, now)
+  if type(text) ~= "string" then return end
+  now = now or Now()
+  if not self.listAt or now - self.listAt > self.BATCH_GAP then
+    self.listed = {}
+    self.answers = self.answers + 1
+  end
+  self.listAt = now
+  for part in string.gmatch(text, "[^,]+") do
+    local name = Players.CleanName(part)
+    if name then self.listed[name] = true end
+  end
+  self.dirty = true
+end
+
+-- Localized class and class token, nil for a player never heard.
+function Players:Details(name)
+  local info = type(name) == "string" and self.info[name] or nil
+  local class = info and info.class
+  if not class then return nil end
+  local names = GetGlobal("LOCALIZED_CLASS_NAMES_MALE")
+  local label = type(names) == "table" and names[class]
+    or string.sub(class, 1, 1) .. string.lower(string.sub(class, 2))
+  return label, class
+end
+
+-- Our own faction and class, whether or not our lines come back.
+function Players:KnowMyself()
+  local me = MyName()
+  self.me = me
+  if not me or (self.info[me] and self.info[me].faction) then return end
+  local info = self.info[me] or {}
+  local faction, unitClass = GetGlobal("UnitFactionGroup"), GetGlobal("UnitClass")
+  if type(faction) == "function" then info.faction = (faction("player")) end
+  if type(unitClass) == "function" then info.class = select(2, unitClass("player")) end
+  self.info[me] = info
+end
+
+function Players:Read(now)
+  now = now or Now()
+  self.readAt, self.dirty = now, false
+  local seen, names, tags = {}, {}, {}
+  local function Add(name)
+    if not name or seen[name] or #names >= self.MAX_NAMES then return end
+    seen[name] = true
+    names[#names + 1] = name
+  end
+  for name, at in pairs(self.heard) do
+    if now - at <= self.HEARD_TTL then
+      Add(name)
+    else
+      self.heard[name] = nil
+      self.heardCount = self.heardCount - 1
+      if not self.listed[name] then self.info[name] = nil end
+    end
+  end
+  for name in pairs(self.listed) do Add(name) end
+  local transport = WF.Transport
+  if transport and type(transport.KnownPlayers) == "function" then
+    local ok, list = pcall(transport.KnownPlayers, transport, now)
+    if ok and type(list) == "table" then
+      for index = 1, #list do
+        local name = Players.CleanName(list[index].name)
+        if name then
+          Add(name)
+          tags[name] = list[index].tag
+        end
+      end
+    end
+  end
+  self:KnowMyself()
+  if self:Joined() then Add(self.me) end
+  table.sort(names)
+  self.names, self.tags, self.count = names, tags, #names
+  if #names > 0 then self.updatedAt = now end
+  return #names
+end
+
+-- Asks the server for the member list. False when too early or not connected.
+function Players:Request(now)
+  now = now or Now()
+  if self.requestedAt and now - self.requestedAt < self.MIN_GAP then return false end
+  if not self:Joined() then return false end
+  local list = GetGlobal("ListChannelByName")
+  if type(list) == "function" then
+    local ok, err = pcall(list, self.CHANNEL)
+    if not ok and WF.RecordError then WF.RecordError("players list", err) end
+  end
+  self.requestedAt = now
+  self.requests = self.requests + 1
+  self.dirty = true
+  return true
+end
+
+-- Called while the page is open.
+function Players:Tick(now)
+  now = now or Now()
+  if not self.requestedAt or now - self.requestedAt >= self.REFRESH then self:Request(now) end
+  local age = self.readAt and now - self.readAt
+  if not age or age >= self.MERGE_GAP or (self.dirty and age >= self.READ_GAP) then self:Read(now) end
+end
+
+function Players:Summary()
+  return "players=" .. self.count .. " heard=" .. self.heardCount .. " requests=" .. self.requests
+    .. " answers=" .. self.answers
+end
+
+if WF.RegisterEvent then
+  WF.RegisterEvent("CHAT_MSG_CHANNEL_LIST", function(_, text, _, _, numbered, _, _, _, _, base)
+    if Players.IsChannel(base) or Players.IsChannel(numbered) then Players:OnList(text) end
+  end)
+end

@@ -1,0 +1,88 @@
+local WF = Warfront
+
+-- Download links of the optional Warfront Companion (decision 0046), shown as
+-- plain text to type into a browser: the game cannot open one, and nothing
+-- can be copied out of the Unreal client. Opened from the Territory tab, the
+-- Synchronization drawer and the welcome window while the companion does not
+-- help (Companion:Helping).
+--
+-- The companion of WoW: Forever does not work with this addon. Until its
+-- Unreal Azeroth counterpart is released LINKS stays empty, and then nothing
+-- in the addon offers a download or recommends the companion. To announce it,
+-- add one { label = "Windows", url = "https://..." } per installer (3 at most)
+-- and the new Worker's public key to data/ticket_keys.lua.
+local Download = {
+  LINKS = {},
+  WIDTH = 600, LEFT = 14, FIELD_H = 22, TOP = -30, ROW_STEP = 44,
+}
+WF.CompanionDownload = Download
+
+local function GetGlobal(name)
+  if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
+  return _G and _G[name] or nil
+end
+
+local function L(text)
+  if WF.L then return WF.L(text) end
+  return text
+end
+
+-- True once there is something to download.
+function Download.Available()
+  return #Download.LINKS > 0
+end
+
+-- True while the companion could be downloaded and does not feed Warfront yet.
+function Download.Wanted()
+  local companion = WF.Companion
+  return Download.Available() and companion ~= nil and not companion:Helping()
+end
+
+function Download:Build()
+  if self.frame then return self.frame end
+  local skin, width = WF.Skin, self.WIDTH - 2 * self.LEFT
+  local frame = skin:Panel(GetGlobal("UIParent"), "Warfront Companion", self.WIDTH, 100)
+  frame:SetPoint("CENTER", GetGlobal("UIParent"), "CENTER", 0, 80)
+  frame:SetFrameStrata("DIALOG")
+  frame:EnableMouse(true)
+  frame:Hide()
+  local close = skin:CloseButton(frame, 18, function() Download:Hide() end)
+  close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -5, -4)
+  local y = self.TOP
+  local function Line(template, text, left)
+    local label = skin:Text(frame, template, "LEFT")
+    label:SetPoint("TOPLEFT", frame, "TOPLEFT", left or self.LEFT, y)
+    return label, WF.Text.SetWrapped(label, text, width)
+  end
+  local _, height = Line("GameFontHighlightSmall", L(WF.Companion and WF.Companion.HINT_PITCH or ""))
+  y = y - height - 10
+  for index = 1, #self.LINKS do
+    local link = self.LINKS[index]
+    Line("GameFontNormalSmall", L(link.label))
+    local holder = GetGlobal("CreateFrame")("Frame", nil, frame)
+    holder:SetWidth(width)
+    holder:SetHeight(self.FIELD_H)
+    holder:SetPoint("TOPLEFT", frame, "TOPLEFT", self.LEFT, y - 14)
+    skin:RowBackground(holder, self.FIELD_H)
+    local url = skin:Text(holder, "GameFontHighlightSmall", "LEFT")
+    url:SetPoint("LEFT", holder, "LEFT", 8, 0)
+    WF.Text.SetFitted(url, link.url, width - 16)
+    y = y - self.ROW_STEP
+  end
+  _, height = Line("GameFontDisableSmall", L("Type this address into your web browser."))
+  frame:SetHeight(-y + height + 12)
+  self.frame = frame
+  return frame
+end
+
+function Download:Show()
+  if self.Available() then self:Build():Show() end
+end
+
+function Download:Hide()
+  if self.frame then self.frame:Hide() end
+end
+
+function Download:Toggle()
+  if self.frame and self.frame:IsShown() then self:Hide() else self:Show() end
+end
