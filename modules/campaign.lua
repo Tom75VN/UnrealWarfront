@@ -363,6 +363,12 @@ end
 
 -- Reads the saved campaign once the scope is known. A save from before
 -- campaigns adopts the campaign the time ends give, without a reset.
+-- Cloud rows are read only in their own campaign: apply them again (UW-0013).
+local function ReapplyCloud()
+  local import = WF.Import
+  if import and import.loaded and import.Reapply then import:Reapply() end
+end
+
 function Campaign:Load(server, now)
   local store, bucket = Store()
   if not store then return false end
@@ -384,6 +390,7 @@ function Campaign:Load(server, now)
   local front = WF.Front
   if front and front.built and front.campaignId ~= SetId(n, s) then front:Rebuild() end
   self.queryAt = now + LOGIN_QUERY_DELAY
+  ReapplyCloud()
   return true
 end
 
@@ -711,6 +718,7 @@ function Campaign:Switch(rec, now, announce)
   if WF.Front then WF.Front:Rebuild() end
   Purge(self)
   Record("CAMPAIGN_SWITCH", { n = self.n, s = self.s, reason = rec.r })
+  ReapplyCloud()
   -- Standing in a POI: enter it again under the new campaign's owners.
   if here and WF.Capture then
     WF.Capture.here = nil
@@ -997,11 +1005,13 @@ function Campaign:Tick(now)
       index = index + 1
     end
   end
-  if self.queryAt and now >= self.queryAt then
+  local capture = WF.Capture
+  -- Decision UW-0010: held while this client may not talk (below level 5).
+  if self.queryAt and now >= self.queryAt
+      and (not capture or type(capture.CanTalk) ~= "function" or capture:CanTalk()) then
     self.queryAt = nil
     SendQuery(self, now)
   end
-  local capture = WF.Capture
   if self.answer and now >= self.answer.at and capture then
     local line = table.remove(self.answer.lines, 1)
     if line then

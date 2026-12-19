@@ -124,10 +124,22 @@ function Page:BuildFind(height)
     row.needs = K.NewText(row, "GameFontHighlightSmall", rowWidth - UI.BUTTON_W - 190, -23, 180, "RIGHT")
     row.join = K.NewButton(row, "dark", UI.BUTTON_W, 22, "Join", nil)
     K.Place(row.join, row, rowWidth - UI.BUTTON_W - 4, -10)
+    if row.wfMobile then
+      row.wfMobile.OnWidth(row, function(width)
+        K.SetRoom(row.head, width - UI.BUTTON_W - 200)
+        K.SetRoom(row.leader, width - UI.BUTTON_W - 200)
+        K.Place(row.facts, row, width - UI.BUTTON_W - 190, -5)
+        K.Place(row.needs, row, width - UI.BUTTON_W - 190, -23)
+        K.Place(row.join, row, width - UI.BUTTON_W - 4, -10)
+      end)
+    end
     Tooltip(row.join)
   end)
   self.empty = K.NewText(panel, "GameFontHighlight", 12, -60, panel.width - 24, "CENTER")
   self:BuildApply(panel)
+  if panel.wfMobile then
+    panel.wfMobile.OnWidth(panel, function(width) K.SetRoom(self.empty, width - 24) end)
+  end
 end
 
 -- The bar that asks the role and an optional note before applying.
@@ -151,6 +163,14 @@ function Page:BuildApply(panel)
   K.Place(bar.send, bar, panel.width - 2 * UI.BUTTON_W - 16, -59)
   bar.cancel = K.NewButton(bar, "dark", UI.BUTTON_W, 22, "Cancel", function() Page:CloseApply() end)
   K.Place(bar.cancel, bar, panel.width - UI.BUTTON_W - 10, -59)
+  if panel.wfMobile then
+    panel.wfMobile.OnWidth(panel, function(width)
+      bar:SetWidth(width)
+      bar.note:SetWidth(width - 96 - 2 * UI.BUTTON_W - 28)
+      K.Place(bar.send, bar, width - 2 * UI.BUTTON_W - 16, -59)
+      K.Place(bar.cancel, bar, width - UI.BUTTON_W - 10, -59)
+    end)
+  end
 end
 
 function Page:OpenApply(key)
@@ -266,7 +286,7 @@ local function NewDropdown(parent, x, y, width, choices, onPick)
   menu:SetWidth(width)
   menu:SetHeight(#choices * 20 + 8)
   menu:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -2)
-  menu:SetFrameStrata("DIALOG")
+  menu:SetFrameStrata(Window.host and "DIALOG" or "TOOLTIP")
   menu:SetToplevel(true)
   menu:EnableMouse(true)
   K.Skin():Slice9(menu, "panel", 0.25, "BACKGROUND")
@@ -280,7 +300,7 @@ local function NewDropdown(parent, x, y, width, choices, onPick)
     option:SetHeight(20)
     K.Place(option, menu, 4, -4 - (index - 1) * 20)
     option.hover = K.Skin():RowStripe(option, K.Skin().HOVER_ALPHA)
-    option.text = K.Skin():Text(option, "GameFontHighlightSmall", "CENTER")
+    option.text = K.Skin():Text(option, "GameFontHighlightSmall", "CENTER", nil, true)
     option.text:SetPoint("CENTER", option, "CENTER", 0, 0)
     option.text:SetText(WF.L(choice[2]))
     option.value = choice[1]
@@ -407,8 +427,22 @@ function Page:BuildCreate(height)
     K.Place(row.decline, row, 12 + width, -38)
     row.ignore = K.NewButton(row, "dark", width, 20, "Ignore", nil)
     K.Place(row.ignore, row, 18 + 2 * width, -38)
+    if row.wfMobile then
+      row.wfMobile.OnWidth(row, function(room)
+        local buttonWidth = (room - 24) / 3
+        K.SetRoom(row.name, room - 16)
+        K.SetRoom(row.note, room - 16)
+        for index, button in ipairs({row.invite, row.decline, row.ignore}) do
+          button:SetWidth(buttonWidth)
+          K.Place(button, row, 6 + (index - 1) * (buttonWidth + 6), -38)
+        end
+      end)
+    end
   end)
   self.waitEmpty = K.NewText(waiting, "GameFontHighlightSmall", 12, -60, waiting.width - 24, "CENTER")
+  if waiting.wfMobile then
+    waiting.wfMobile.OnWidth(waiting, function(width) K.SetRoom(self.waitEmpty, width - 24) end)
+  end
 end
 
 local function Number(box)
@@ -518,6 +552,11 @@ function Page:Build()
   end
   self.back = K.NewButton(self.frame, "dark", UI.BUTTON_W, 24, "Players", function() Window:ToggleHidden("players") end)
   K.Place(self.back, self.frame, K.CONTENT_WIDTH - UI.BUTTON_W, -(ArmyTab.SHIFT + height + 4))
+  if self.frame.wfMobile then
+    self.frame.wfMobile.OnWidth(self.frame, function(width)
+      K.Place(self.back, self.frame, width - UI.BUTTON_W, -(ArmyTab.SHIFT + height + 4))
+    end)
+  end
   self:LoadForm()
 end
 

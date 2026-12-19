@@ -77,6 +77,13 @@ function Guide:Build()
   Place(self.home, self.frame, 0, -ArmyTab.SHIFT)
   self.basics = NewFrame(self.frame, CONTENT_WIDTH, height)
   Place(self.basics, self.frame, 0, -ArmyTab.SHIFT)
+  local mobile = self.frame.wfMobile
+  if mobile then
+    mobile.OnWidth(self.frame, function(width)
+      mobile.SetWidth(self.home, width)
+      mobile.SetWidth(self.basics, width)
+    end)
+  end
   self:BuildHome(height)
   self:BuildBasics(height)
   local level = (self.frame:GetFrameLevel() or 0) + 6
@@ -90,19 +97,27 @@ function Guide:Build()
     x = x + tab:GetWidth() + 2
     self.switch[key] = tab
   end
+  local backHeight = Window.host and ArmyTab.HEIGHT or 16
+  self.back = Skin():Button(self.frame, "dark", 56, backHeight, function() self:Back() end)
+  self.back:SetFrameLevel(level)
+  self.back:SetPoint("TOPRIGHT", self.frame, "TOPRIGHT", -8,
+    -ArmyTab.TOP - (ArmyTab.HEIGHT - backHeight) / 2)
 end
 
 function Guide:BuildBasics(height)
+  local layout = setmetatable({}, { __index = Guide })
+  self.basicsLayout = layout
+  local panel = self.basics
+  panel.width = panel:GetWidth()
+  layout:BuildSheet(panel, height, 0)
+  layout.sheet.wfMobile = panel.wfMobile
+  self:Backdrop(panel)
+
   self.cards = {}
-  local width = math.floor((CONTENT_WIDTH - 3 * GAP) / 4)
-  height = math.floor((height - GAP) / 2)
-  local index = 1
-  while index <= 8 do
-    local column = ((index - 1) % 4)
-    local row = math.floor((index - 1) / 4)
-    local card = NewFrame(self.basics, width, height)
-    Place(card, self.basics, column * (width + GAP), -row * (height + GAP))
-    Skin():Slice9(card, "panel", 0.25, "BACKGROUND")
+  for index = 1, 8 do
+    local card = NewFrame(layout.sheet, 1, 1)
+    if Window.host then Window.Mobile.Panel(card)
+    else Skin():Slice9(card, "panel", 0.25, "BACKGROUND") end
     self:Backdrop(card)
     if index < 8 then
       local ring = Skin():Icon(card, "icon.ring", 22, 22)
@@ -110,12 +125,16 @@ function Guide:BuildBasics(height)
       local number = NewText(card, "GameFontNormalSmall", 8, -12, 22, "CENTER")
       SetText(number, tostring(index))
     end
-    card.title = NewText(card, "GameFontNormal", index < 8 and 34 or 10, -12, width - 40)
+    card.title = Kit.NewBlock(card, "GameFontNormal", index < 8 and 34 or 10, -12, 1)
     card.picture = Skin():Icon(card, nil, 96, 72)
-    card.picture:SetPoint("TOP", card, "TOP", 0, -32)
-    card.text = Kit.NewBlock(card, "GameFontHighlightSmall", 10, -108, width - 20)
+    card.text = Kit.NewBlock(card, "GameFontHighlightSmall", 10, -108, 1)
     self.cards[index] = card
-    index = index + 1
+  end
+  if panel.wfMobile then
+    panel.wfMobile.OnWidth(panel, function(room)
+      layout:ResizeSheet(panel, room)
+      if self.steps then self:LayoutBasics() end
+    end)
   end
 end
 
@@ -123,6 +142,7 @@ function Guide:Update()
   local home = self.view ~= "basics"
   Show(self.home, home)
   Show(self.basics, not home)
+  Show(self.back, home)
   for key, tab in pairs(self.switch) do
     tab.selected = key == self.view
     ArmyTab.Paint(tab)
@@ -132,11 +152,10 @@ end
 
 function Guide:UpdateBasics()
   if not WF.Stock or not WF.Army or not WF.Scout or not WF.Capture then return end
-  if self.filled then return end
-  local steps = GuideSteps()
+  if self.steps then return end
+  self.steps = GuideSteps()
   for index = 1, #self.cards do
-    local card, step = self.cards[index], steps[index]
-    SetText(card.title, step[1])
+    local card, step = self.cards[index], self.steps[index]
     Skin():Apply(card.picture, step[2])
     local piece = Skin():Piece(step[2])
     if piece then
@@ -144,9 +163,42 @@ function Guide:UpdateBasics()
       card.picture:SetWidth(piece.w * scale)
       card.picture:SetHeight(piece.h * scale)
     end
-    SetText(card.text, step[3])
   end
-  self.filled = true
+  self:LayoutBasics()
+end
+
+function Guide:LayoutBasics()
+  local layout = self.basicsLayout
+  local columns = self.basics.wfMobile and 2 or 4
+  local width = math.floor((layout.sheetWidth - (columns - 1) * GAP) / columns)
+  local top = 0
+  for first = 1, #self.cards, columns do
+    local height = 0
+    for column = 0, columns - 1 do
+      local index = first + column
+      local card, step = self.cards[index], self.steps[index]
+      card:SetWidth(width)
+      Place(card, layout.sheet, column * (width + GAP), -top)
+
+      Kit.SetRoom(card.title, width - (index < 8 and 44 or 20))
+      SetText(card.title, step[1])
+      local pictureTop = math.max(32, 18 + card.title.blockHeight)
+      card.picture:ClearAllPoints()
+      card.picture:SetPoint("TOP", card, "TOP", 0, -pictureTop)
+
+      local bodyTop = pictureTop + 76
+      Place(card.text, card, 10, -bodyTop)
+      Kit.SetRoom(card.text, width - 20)
+      SetText(card.text, step[3])
+      height = math.max(height, bodyTop + card.text.blockHeight + 10)
+    end
+    for index = first, first + columns - 1 do self.cards[index]:SetHeight(height) end
+    top = top + height + GAP
+  end
+  local height = top - GAP
+  layout.sheet:SetHeight(height)
+  layout.range = math.max(0, height - layout.viewHeight)
+  layout:ScrollTo(layout.offset)
 end
 
 
@@ -165,6 +217,8 @@ Window.Ranks = Ranks
 -- segmented toggles sit right of them, inside the page panel.
 local RANK_INSET_TOP = 27
 local RANK_INSET = 5
+local RANK_MOBILE_FILTER_TOP, RANK_MOBILE_GROUP_HEIGHT = 2, 63
+local RANK_MOBILE_TAB_TOP, RANK_MOBILE_TAB_HEIGHT = 22, 36
 local RANK_TAB_MIN = 72
 local RANK_TAB_HEIGHT = 24
 local RANK_TAB_OVERLAP = 3
@@ -216,6 +270,18 @@ local function RankRow(parent, width, height)
     row.values[column] = RankText(row, "GameFontHighlightSmall",
       RANK_VALUES_X + (column - 1) * RANK_VALUE_WIDTH, y, RANK_VALUE_WIDTH - 6, "RIGHT")
   end
+  if row.wfMobile then
+    local mobile = row.wfMobile
+    mobile.OnWidth(row, function(room)
+      local extra = room - (CONTENT_WIDTH - 2 * RANK_INSET - 12 - Scroll.GUTTER)
+      Kit.SetRoom(row.name, RANK_NAME_WIDTH + extra * 0.5)
+      local columnWidth = RANK_VALUE_WIDTH + extra * 0.1
+      for column, value in ipairs(row.values) do
+        Place(value, row, RANK_VALUES_X + extra * 0.5 + (column - 1) * columnWidth, y)
+        Kit.SetRoom(value, columnWidth - 6)
+      end
+    end)
+  end
   return row
 end
 
@@ -259,7 +325,7 @@ local function NewBoardTab(parent, level, key)
   tab:SetFrameLevel(level)
   tab.art = Skin():Slice3(tab, "scoreboard.tab.normal", RANK_TAB_HEIGHT, "BACKGROUND")
   tab.icon = Skin():Icon(tab, RANK_BOARD_ICONS[key], 16, 16)
-  tab.label = Skin():Text(tab, "GameFontNormal")
+  tab.label = Skin():Text(tab, "GameFontNormal", nil, nil, true)
   tab.label:SetText(WF.L(WF.Scoreboard.BOARDS[key].title))
   -- Sized to its label: icon and left pad 33, right pad 16.
   tab:SetWidth(math.max(RANK_TAB_MIN, math.floor(WF.Text.WidthOf(tab.label) + 0.5) + 49))
@@ -294,7 +360,7 @@ local function NewSegments(parent, level, field, options)
     -- The plate is drawn on the half itself, under its label.
     half.plate = Skin():Slice3(half, index == 1 and "scoreboard.segment.left" or "scoreboard.segment.right",
       RANK_SEGMENT_HEIGHT, "BACKGROUND")
-    half.label = Skin():Text(half, "GameFontNormalSmall", "CENTER")
+    half.label = Skin():Text(half, "GameFontNormalSmall", "CENTER", nil, true)
     half.label:SetPoint("CENTER", half, "CENTER", 0, 0)
     half.label:SetText(WF.L(option[2]))
     size = math.max(size, math.floor(WF.Text.WidthOf(half.label) + 0.5) + 24)
@@ -318,11 +384,67 @@ local function NewSegments(parent, level, field, options)
   return control
 end
 
--- Tabs and toggles belong to the page panel `frame`, placed against the board panel.
+function Ranks:BuildMobileFilters(frame, order)
+  local mobile, skin = frame.wfMobile, Skin()
+  local groups, buttons = {}, {}
+  -- The tab face sizes its end caps on the first paint.
+  local initialWidth = CONTENT_WIDTH / (#order + 4)
+  self.mobileFilters = buttons
+  local function Group(title, iconKey)
+    local group = NewFrame(frame, 1, RANK_MOBILE_GROUP_HEIGHT)
+    mobile.Panel(group)
+    local label = skin:Text(group, "GameFontHighlight", "CENTER", nil, true)
+    label:SetText(WF.L(title))
+    local iconSize, iconGap = 14, 4
+    label:SetPoint("TOP", group, "TOP", (iconSize + iconGap) / 2, -5)
+    local icon = skin:Icon(group, iconKey, iconSize, iconSize)
+    icon:SetPoint("RIGHT", label, "LEFT", -iconGap, 0)
+    group.buttons = {}
+    groups[#groups + 1] = group
+    return group
+  end
+  local function Choose(button) self:Set(button.field, button.value) end
+  local function Filter(group, field, value, caption)
+    local button = skin:Button(group, "tab", initialWidth, RANK_MOBILE_TAB_HEIGHT, Choose)
+    button.field, button.value, button.caption = field, value, caption
+    group.buttons[#group.buttons + 1] = button
+    buttons[#buttons + 1] = button
+  end
+  local warfront = Group("Warfront", "icon.swords")
+  for _, key in ipairs(order) do
+    Filter(warfront, "board", key, WF.Scoreboard.BOARDS[key].title)
+  end
+  local social = Group("Social", "icon.unitsize")
+  Filter(social, "who", "players", "Players")
+  Filter(social, "who", "guilds", "Guilds")
+  local activity = Group("Activity", "icon.clock")
+  Filter(activity, "period", "current", "Current")
+  Filter(activity, "period", "history", "History")
+  mobile.OnWidth(frame, function(width)
+    local inset, padding, gap, groupGap = 6, 5, 4, 8
+    local fixedWidth = 2 * inset + 2 * padding * #groups + (#groups - 1) * groupGap + (#buttons - #groups) * gap
+    local buttonWidth = (width - fixedWidth) / #buttons
+    local x = inset
+    for _, group in ipairs(groups) do
+      local groupWidth = 2 * padding + #group.buttons * buttonWidth + (#group.buttons - 1) * gap
+      group:SetWidth(groupWidth)
+      Place(group, frame, x, -RANK_MOBILE_FILTER_TOP)
+      for index, button in ipairs(group.buttons) do
+        button:SetWidth(buttonWidth)
+        Place(button, group, padding + (index - 1) * (buttonWidth + gap), -RANK_MOBILE_TAB_TOP)
+        skin:FitButton(button)
+      end
+      x = x + groupWidth + groupGap
+    end
+  end)
+end
+
+-- Desktop tabs and toggles belong to the page panel, placed against the board panel.
 function Ranks:BuildFilters(frame, panel)
+  local order = WF.Scoreboard.BOARD_ORDER
+  if Window.host then return self:BuildMobileFilters(frame, order) end
   local level = panel:GetFrameLevel() + 3
   self.boardTabs = {}
-  local order = WF.Scoreboard.BOARD_ORDER
   local x = 12
   for index = 1, #order do
     local tab = NewBoardTab(frame, level, order[index])
@@ -339,6 +461,12 @@ function Ranks:BuildFilters(frame, panel)
 end
 
 function Ranks:RefreshFilters()
+  if self.mobileFilters then
+    for _,b in ipairs(self.mobileFilters) do
+      Skin():SetButton(b,b.caption,true,self[b.field] == b.value)
+    end
+    return
+  end
   for key, tab in pairs(self.boardTabs) do
     if tab.selected ~= (key == self.board) then
       tab.selected = key == self.board
@@ -351,6 +479,11 @@ function Ranks:RefreshFilters()
 end
 
 function Ranks:Build()
+  if Window.host then
+    RANK_INSET_TOP = RANK_MOBILE_FILTER_TOP + RANK_MOBILE_GROUP_HEIGHT + 5
+    RANK_LIST_TOP, RANK_HEADER_TOP = -40, -12
+    RANK_ROW, RANK_SLOTS = 34, 6
+  end
   local frame = self.frame
   local outerHeight = CONTENT_HEIGHT - RANK_FOOTER
   local outer = NewPanel(self, "", 0, 0, CONTENT_WIDTH, outerHeight)
@@ -373,13 +506,13 @@ function Ranks:Build()
   header.sorters = {}
   for column = 1, 5 do
     local x = RANK_VALUES_X + (column - 1) * RANK_VALUE_WIDTH
-    -- No width: a title is never cut, whatever its length.
+    -- Desktop titles are unconstrained so they can center over the values.
     header.values[column] = NewText(header, "GameFontNormalSmall", x, -1, nil, "CENTER")
     -- Shown over a sortable column title while the board has several sorts.
     local sorter = GetGlobal("CreateFrame")("Button", nil, header)
     sorter:SetWidth(RANK_VALUE_WIDTH - 2)
-    sorter:SetHeight(16)
-    Place(sorter, header, x - 2, 0)
+    sorter:SetHeight(Window.host and 36 or 16)
+    Place(sorter, header, x - 2, Window.host and 10 or 0)
     sorter.column = column
     sorter:SetScript("OnClick", function(b) Ranks:SortBy(b.column) end)
     sorter:SetScript("OnEnter", function(b)
@@ -405,6 +538,9 @@ function Ranks:Build()
     row.inner = inner
     -- Lit by the list's own hover watcher (NewList).
     row.hover = inner.hover
+    if row.wfMobile then
+      row.wfMobile.OnWidth(row, function(room) row.wfMobile.SetWidth(inner, room) end)
+    end
   end)
   local pinnedTop = RANK_LIST_TOP - RANK_SLOTS * RANK_ROW
   self.pinnedNote = NewText(panel, "GameFontHighlightSmall", 12, pinnedTop - 3, width - 12)
@@ -417,6 +553,31 @@ function Ranks:Build()
   self.empty = NewText(panel, "GameFontHighlight", 12, -90, width - 12, "CENTER")
   self.subtitle = NewText(frame, "GameFontHighlightSmall", 4, -(outerHeight + 4), CONTENT_WIDTH - 8)
   self.updated = NewText(frame, "GameFontHighlightSmall", 4, -(outerHeight + 18), CONTENT_WIDTH - 8)
+  local mobile = frame.wfMobile
+  if mobile then
+    mobile.OnWidth(outer, function(room)
+      panel.width = room - 2 * RANK_INSET
+      local innerWidth = panel.width - 12
+      local extra = room - CONTENT_WIDTH
+      mobile.SetWidth(panel, panel.width)
+      mobile.SetWidth(self.pinned, innerWidth - Scroll.GUTTER)
+      header:SetWidth(innerWidth)
+      Place(panel.note, panel, panel.width - 212, -(height - 18))
+      Kit.SetRoom(header.name, RANK_NAME_WIDTH + extra * 0.5)
+      local columnWidth = RANK_VALUE_WIDTH + extra * 0.1
+      for column, value in ipairs(header.values) do
+        local x = RANK_VALUES_X + extra * 0.5 + (column - 1) * columnWidth
+        Place(value, header, x, -1)
+        Kit.SetRoom(value, columnWidth - 6)
+        Place(header.sorters[column], header, x - 2, 10)
+        header.sorters[column]:SetWidth(columnWidth - 2)
+      end
+      Kit.SetRoom(self.pinnedNote, innerWidth - 12)
+      Kit.SetRoom(self.empty, innerWidth - 12)
+      Kit.SetRoom(self.subtitle, room - 8)
+      Kit.SetRoom(self.updated, room - 8)
+    end)
+  end
 end
 
 function Ranks:Set(field, value)
@@ -484,7 +645,7 @@ function Ranks:Update(now)
     SetText(self.pinnedNote, "")
   end
   SetText(self.empty, (#rows == 0 and view.empty) and Paint("DIM", "No ranking received yet.") or "")
-  self:CenterTitles(view)
+  if not self.header.wfMobile then self:CenterTitles(view) end
   SetText(self.subtitle, Paint("DIM", board.subtitle))
   -- Decision 0110 § 6: the Companion hint, highlighted, takes the update line.
   self.drawnView, self.drawnOffset = view, self.list.offset
@@ -511,7 +672,7 @@ function Ranks:CenterTitles(view)
       if view.own then Consider(view.own) end
     end
     local widest = 0
-    if longest ~= "" then widest = WF.Text.Width("GameFontHighlightSmall", longest) end
+    if longest ~= "" then widest = WF.Text.Width(WF.Text.Key("GameFontHighlightSmall"), longest) end
     -- No value: the title stays right-aligned with the column.
     if widest == 0 then widest = WF.Text.WidthOf(title) end
     local right = RANK_VALUES_X + column * RANK_VALUE_WIDTH - 6
@@ -548,20 +709,30 @@ Online.FACTION_ICONS = {
 }
 
 function Online:Build()
-  local height = CONTENT_HEIGHT - ONLINE_FOOTER
+  local height = CONTENT_HEIGHT - (Window.host and 42 or ONLINE_FOOTER)
   local panel = NewPanel(self, "Players Online", 0, 0, CONTENT_WIDTH, height)
   self.panel = panel
   local layout = self.CELL
+  local scale = panel.wfMobile and 1.33 or 1
+  local cellHeight = 20 * scale
+  local iconHeight = layout.ICON_H * scale
+  local crop = layout.CROP
+  local baseIconWidth = layout.ICON_H * (crop[2] - crop[1]) / (crop[4] - crop[3])
+  local iconWidth = baseIconWidth * scale
+  local nameX = layout.NAME_X + iconWidth - baseIconWidth
   local cell = math.floor((panel.width - 12 - Scroll.GUTTER) / ONLINE_COLUMNS)
-  self.nameRoom = cell - 4 - layout.NAME_X - layout.PAD
-  local slots = math.floor((height - 26) / 22)
-  self.list = NewList(panel, slots, (height - 26) / slots, -24, function(row)
+  self.nameRoom = cell - 4 - nameX - layout.PAD
+  local listHeight = height - 26
+  local trim = panel.wfMobile and panel.wfTrim or 0
+  local rowSpacing = panel.wfMobile and 8 or 2
+  local slots = math.floor((listHeight - trim) / (cellHeight + rowSpacing))
+  self.list = NewList(panel, slots, listHeight / slots, -24, function(row)
     row.cells = {}
     local column = 1
     while column <= ONLINE_COLUMNS do
-      local box = NewFrame(row, cell - 4, 20)
+      local box = NewFrame(row, cell - 4, cellHeight)
       Place(box, row, (column - 1) * cell, 0)
-      Skin():RowBackground(box, 20)
+      Skin():RowBackground(box, cellHeight, true)
       row.boxes = row.boxes or {}
       row.boxes[column] = box
       -- A grid of names, not a list: no alternating bands, and only the
@@ -571,14 +742,12 @@ function Online:Build()
       row.cellHover = true
       row.icons = row.icons or {}
       local icon = box:CreateTexture(nil, "OVERLAY")
-      local crop = layout.CROP
-      local width = layout.ICON_H * (crop[2] - crop[1]) / (crop[4] - crop[3])
-      icon:SetWidth(width)
-      icon:SetHeight(layout.ICON_H)
-      Place(icon, box, layout.ICON_X - width / 2, -(20 - layout.ICON_H) / 2)
+      icon:SetWidth(iconWidth)
+      icon:SetHeight(iconHeight)
+      Place(icon, box, layout.ICON_X - baseIconWidth / 2, -(cellHeight - iconHeight) / 2)
       icon:Hide()
       row.icons[column] = icon
-      row.cells[column] = NewText(box, "GameFontHighlightSmall", layout.NAME_X, -4, self.nameRoom)
+      row.cells[column] = NewText(box, "GameFontHighlightSmall", nameX, -4 - (cellHeight - 20) / 2, self.nameRoom)
       column = column + 1
     end
   end, true)
@@ -605,17 +774,35 @@ function Online:Build()
   -- Turning arrow under "Not connected yet", shown only while waiting.
   self.spinner = Kit.NewSpinner(panel, math.floor((panel.width - 32) / 2), -72)
   self.updated = NewText(self.frame, "GameFontHighlightSmall", 6, -(height + 9), CONTENT_WIDTH - 250)
-  self.refresh = NewButton(self.frame, "dark", 100, 24, "Refresh", Window.RefreshPlayers)
+  self.refresh = NewButton(self.frame, "dark", 100, Window.host and 36 or 24, "Refresh", Window.RefreshPlayers)
   Place(self.refresh, self.frame, CONTENT_WIDTH - 100, -(height + 4))
   -- The Group Finder page (decision 0145).
-  self.groups = NewButton(self.frame, "dark", 128, 24, "Group Finder", function() Window:ToggleHidden("groups") end)
+  self.groups = NewButton(self.frame, "dark", 128, Window.host and 36 or 24, "Group Finder", function() Window:ToggleHidden("groups") end)
   Place(self.groups, self.frame, CONTENT_WIDTH - 234, -(height + 4))
+  if panel.wfMobile then
+    panel.wfMobile.OnWidth(panel, function(width)
+      local columnWidth = (width - 12 - Scroll.GUTTER) / ONLINE_COLUMNS
+      self.nameRoom = columnWidth - 4 - nameX - layout.PAD
+      for _, row in ipairs(self.list.rows) do
+        for column, box in ipairs(row.boxes) do
+          box:SetWidth(columnWidth - 4)
+          Place(box, row, (column - 1) * columnWidth, 0)
+          Kit.SetRoom(row.cells[column], self.nameRoom)
+        end
+      end
+      Kit.SetRoom(self.empty, width - 24)
+      Kit.SetRoom(self.updated, width - 250)
+      Place(self.spinner, panel, (width - 32) / 2, -72)
+      Place(self.refresh, self.frame, width - 100, -(height + 4))
+      Place(self.groups, self.frame, width - 234, -(height + 4))
+    end)
+  end
 end
 
 -- The shown name box under the cursor and its player name, or nil.
 function Online:CellUnder()
   local list, panel = self.list, self.panel
-  if not list or not panel or not panel:IsMouseOver() then return nil end
+  if not list or not panel or not (list.clip or panel):IsMouseOver() then return nil end
   for index = 1, #list.rows do
     local row = list.rows[index]
     if row:IsShown() and row.boxes and row:IsMouseOver() then
@@ -663,9 +850,9 @@ function Online:Update(now)
       row.names = row.names or {}
       row.names[column] = name
       local tag = name and players.tags and players.tags[name]
-      local info = name and players.info and players.info[name] or nil
       local icon = row.icons[column]
-      local path = info and info.faction and self.FACTION_ICONS[info.faction] or nil
+      local faction = name and players:Faction(name, now)
+      local path = faction and self.FACTION_ICONS[faction]
       if path then
         local crop = self.CELL.CROP
         icon:SetTexture(path)

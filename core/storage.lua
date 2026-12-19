@@ -292,6 +292,15 @@ local function OnAddonLoaded(eventName, addonName)
   end
 end
 
+-- The desktop client can fire the login events before ADDON_LOADED. The saved
+-- tables are loaded before addon files run, so storage is ready before any
+-- login handler: registered here first, it runs before the later modules' ones.
+local function OnLoginEvent()
+  Storage:Initialize()
+end
+WF.RegisterEvent("PLAYER_LOGIN", OnLoginEvent)
+WF.RegisterEvent("PLAYER_ENTERING_WORLD", OnLoginEvent)
+
 local loadRegistered, loadRegistrationError = WF.RegisterEvent("ADDON_LOADED", OnAddonLoaded)
 if not loadRegistered then
   WF.RecordError("RegisterEvent(ADDON_LOADED)", loadRegistrationError)

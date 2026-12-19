@@ -1063,15 +1063,26 @@ end
 
 -- Decision 0078: a cloud row is only a durable baseline for the exact capture
 -- generation already confirmed locally. It never creates an owner or generation.
+-- A row whose capture is not confirmed here yet waits (Tick retries it), so the
+-- cloud and the players can arrive in either order (UW-0013).
 function Garrison:ApplyCloud(rows)
   if type(rows) ~= "table" or not WF.Capture then return end
   -- Generations restart with each campaign (decision 0103 § 3).
-  if WF.Campaign and not WF.Campaign:CloudAllowed(WF.Import and WF.Import.data) then return end
+  if WF.Campaign and not WF.Campaign:CloudAllowed(WF.Import and WF.Import.data) then
+    self.cloudWaiting = rows
+    return
+  end
   local now = Now()
+  local waiting = nil
   for id, entry in pairs(rows) do
     local area = self:Area(id)
     local owner, generation = WF.Capture:GetOwner(id)
-    if area and (owner == "H" or owner == "A") and type(entry) == "table" and entry.g == generation then
+    local held = area and (owner == "H" or owner == "A")
+    if type(entry) == "table" and type(entry.g) == "number"
+        and (entry.g > generation or (entry.g == generation and not held)) then
+      waiting = waiting or {}
+      waiting[id] = entry
+    elseif held and type(entry) == "table" and entry.g == generation then
       local f = { id = id, gen = entry.g, ver = entry.v, epoch = entry.e, f = entry.f, r = entry.r, m = entry.m,
         gold = entry.gold, wood = entry.wood, lock = 0 }
       -- The import still allows v and e = 1,000,000; no client produces them
@@ -1092,6 +1103,7 @@ function Garrison:ApplyCloud(rows)
       end
     end
   end
+  self.cloudWaiting = waiting
 end
 
 -- Driver --------------------------------------------------------------------
@@ -1099,6 +1111,10 @@ end
 function Garrison:Tick(now)
   if not self.loaded then self:Load() end
   if not self.loaded then return end
+  if self.cloudWaiting and (not self.cloudAt or now - self.cloudAt >= 5) then
+    self.cloudAt = now
+    self:ApplyCloud(self.cloudWaiting)
+  end
   for id, st in pairs(self.states) do
     self:GetState(id)
     self:Maintain(id, st, now)

@@ -10,9 +10,10 @@ local Import = {
 
 WF.Import = Import
 
--- Companion import (decision 0032): WarfrontImport is the only per-character
--- SavedVariable, written by the companion with the client closed. It is checked
--- whole before any use and never modified. Cloud ownership stays out of shared
+-- Companion import (decision 0032, UW-0005): WarfrontImport remains the legacy
+-- per-character SavedVariable. The optional companion-owned data addon supplies
+-- the same format. Both are checked whole before use and never modified.
+-- Cloud ownership stays out of shared
 -- capture state (C11, rule R16). Schema 5 (decisions 0060, 0061, 0072) remains
 -- accepted: it names the
 -- ruleset scope and the commercial region the import was built for, carries the
@@ -658,6 +659,8 @@ local function MergeInto(into, data)
   end
   -- Cloud captures (decision 0144): the later import's list, like the scoreboard.
   if data.captures and (not into.captures or data.generatedAt >= into.generatedAt) then into.captures = Copy(data.captures) end
+  -- Signed boards: the later import's; an import without them keeps ours.
+  if data.boards and (not into.boards or data.generatedAt >= into.generatedAt) then into.boards = Copy(data.boards) end
   into.scoreboard = Copy(data.scoreboard)
   into.pvp, into.ranks = Copy(data.pvp), Copy(data.ranks)
   into.importId, into.generatedAt, into.catalogVersion = data.importId, data.generatedAt, data.catalogVersion
@@ -671,9 +674,17 @@ local function Rebuild(self)
   else
     self.data = self.saved or self.bridged
   end
-  -- Cloud owners: shown and used as a generation floor only (decision 0060).
-  if WF.Capture and WF.Capture.SetCloud then WF.Capture:SetCloud(self.data and self.data.owners) end
-  if WF.Garrison and WF.Garrison.ApplyCloud then WF.Garrison:ApplyCloud(self.data and self.data.garrisons) end
+  if self.pasted then
+    local data = self.data
+    if not data then
+      self.data = Copy(self.pasted)
+    elseif self.pasted.generatedAt >= data.generatedAt then
+      self.data = MergeInto(Copy(data), self.pasted)
+    else
+      self.data = MergeInto(Copy(self.pasted), data)
+    end
+  end
+  self:Reapply()
   -- Membership ticket and revocation list (modules/ticket.lua, decision 0061).
   if WF.Ticket and self.data then
     local ok, err = pcall(WF.Ticket.OnImport, WF.Ticket, self.data)
@@ -681,11 +692,61 @@ local function Rebuild(self)
   end
   -- Latest released addon version, trusted alone (decision 0108).
   if WF.Version and WF.Version.FromImport then WF.Version:FromImport() end
+end
+
+-- The map part of the data. Also called when the campaign is read from the save
+-- or changes: the rows of a campaign are refused until it is running (UW-0013).
+function Import:Reapply()
+  -- Cloud owners: shown and used as a generation floor only (decision 0060).
+  if WF.Capture and WF.Capture.SetCloud then WF.Capture:SetCloud(self.data and self.data.owners) end
+  if WF.Garrison and WF.Garrison.ApplyCloud then WF.Garrison:ApplyCloud(self.data and self.data.garrisons) end
   -- Missed captures for the Journal, display only (decision 0144).
   if WF.CaptureHUD and WF.CaptureHUD.OnCloudCaptures and self.data and self.data.captures then
     local ok, err = pcall(WF.CaptureHUD.OnCloudCaptures, WF.CaptureHUD, self.data.captures)
     if not ok and WF.RecordError then WF.RecordError("cloud captures", err) end
   end
+end
+
+-- restored: the copy kept from an earlier session (UW-0014). It merges with a
+-- newer companion import, but never replaces a paste made since the login.
+-- What an import holds, counted for the chat line after a paste.
+function Import.Summary(data)
+  local count = { territories = 0, garrisons = 0, players = 0, achievements = 0 }
+  for _, entry in pairs(data.owners or {}) do
+    if entry.o == "H" or entry.o == "A" then count.territories = count.territories + 1 end
+  end
+  for _ in pairs(data.garrisons or {}) do count.garrisons = count.garrisons + 1 end
+  local players = {}
+  local current = data.ranks and data.ranks.current
+  for _, rows in pairs(current and current.players or {}) do
+    for _, row in ipairs(rows) do
+      if not players[row.char] then
+        players[row.char] = true
+        count.players = count.players + 1
+      end
+    end
+  end
+  local done = {}
+  for _, entries in pairs(data.progress or {}) do
+    for key, entry in pairs(entries) do
+      if entry.value > 0 and not done[key] then
+        done[key] = true
+        count.achievements = count.achievements + 1
+      end
+    end
+  end
+  return count
+end
+
+function Import:ApplyPaste(raw, restored)
+  local data, reason = self:Validate(raw)
+  if not data then return false, reason end
+  local shown = restored and self.pasted or (not restored and self.data) or nil
+  if shown and data.generatedAt < shown.generatedAt then return false, "older" end
+  if not restored then self.summary = Import.Summary(data) end
+  self.pasted = self.pasted and MergeInto(self.pasted, data) or data
+  Rebuild(self)
+  return true
 end
 
 local MAX_FRESH = 64
@@ -748,9 +809,61 @@ function Import:Merge(data)
   Record("IMPORT", { status = "OK", source = "bridge", id = data.importId })
 end
 
+-- The companion-owned addon is optional. Lookup is exact and bounded; its
+-- marker and acknowledgment never confer trust on the imported data.
+function Import:Cloud()
+  local compat = WF.Compat
+  local cloud = compat and compat.Global and compat.Global("WarfrontCloud")
+  if type(cloud) ~= "table" or cloud.schema ~= 1 or type(cloud.entries) ~= "table" then return nil, "none" end
+  local ruleset = WF.Ruleset
+  local scope = ruleset and ruleset:Scope()
+  local region = ruleset and ruleset:Region()
+  local me = Me()
+  if not scope or not region or not me then return nil, "none" end
+  return self:Validate(cloud.entries[tostring(region) .. ":" .. scope .. ":" .. me])
+end
+
+-- The companion app's data, loaded again during play: merged over what is
+-- already shown, never replacing it with something older.
+function Import:ApplyCloud()
+  local data, reason = self:Cloud()
+  if not data then return false, reason end
+  if self.saved then
+    if data.generatedAt >= self.saved.generatedAt then
+      data = MergeInto(Copy(self.saved), data)
+    else
+      data = MergeInto(data, self.saved)
+    end
+  end
+  self.saved, self.loaded = data, true
+  if WF.Allies and WF.Allies.LoadCompanion then WF.Allies:LoadCompanion(data.allies) end
+  Rebuild(self)
+  self.status, self.reason = "OK", nil
+  SaveState(self, data.importId)
+  Record("IMPORT", { status = "OK", source = "live", id = data.importId })
+  return true
+end
+
 function Import:Load()
   self.loaded = true
   local data, reason = self:Validate(WarfrontImport)
+  local cloud, cloudReason = self:Cloud()
+  if cloud then
+    if data then
+      -- Reuse the existing ordered merge: retain legacy-only progress and
+      -- archives, but take newer cloud views. Both are private validated copies.
+      if cloud.generatedAt >= data.generatedAt then
+        data = MergeInto(data, cloud)
+      else
+        data = MergeInto(cloud, data)
+      end
+    else
+      data = cloud
+    end
+    reason = nil
+  elseif not data and reason == "none" then
+    reason = cloudReason
+  end
   self.saved = data
   if WF.Allies and WF.Allies.LoadCompanion then WF.Allies:LoadCompanion(data and data.allies) end
   Rebuild(self)
@@ -776,6 +889,10 @@ function Import:Load()
   end
   if state then state.status, state.reason = self.status, self.reason end
   Record("IMPORT", { status = self.status, reason = reason, id = data and data.importId })
+  if WF.WebSync and WF.WebSync.RestorePaste then
+    local ok, err = pcall(WF.WebSync.RestorePaste, WF.WebSync)
+    if not ok and WF.RecordError then WF.RecordError("cloud paste restore", err) end
+  end
   return data ~= nil
 end
 

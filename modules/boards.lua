@@ -548,7 +548,7 @@ function Boards:Tick(now)
   -- Sources: the companion import (when it changes), then our saved copies once,
   -- both only once our map (scope and region) is known.
   local import = WF.Import
-  local data = import and import.status == "OK" and import.data or nil
+  local data = import and import.data or nil
   local mapKnown = Scope() and Region()
   if mapKnown and data ~= self.importSeen then
     local retry = false

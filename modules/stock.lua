@@ -22,8 +22,11 @@ local TYPES = {
   FARM = { capacity = 320, regen = 9, resource = "food", name = "Food" },
   FOREST = { capacity = 480, regen = 14, resource = "wood", name = "Wood" },
 }
--- Same cadences and election delays as an outpost's timer (decision 0041).
-local PRESENCE_INTERVAL = 10
+-- One line per gatherer every 30 s (decision UW-0007): the authority's X says it
+-- is present, the others send P with the R cadence (75 s lifetime).
+local PRESENCE_INTERVAL = 30
+-- The authority's P waits past its next X, so it only goes out without one.
+local AUTHORITY_PRESENCE_INTERVAL = 35
 local STATE_INTERVAL = 30
 local MIN_BROADCAST_GAP = 1
 local AUTHORITY_SILENCE = 90
@@ -34,12 +37,17 @@ local MAX_GATHERERS = 40
 local PLAUSIBILITY_SLACK = 5
 local REPLY_MATCHES = 2
 local REPLY_ANY = 4
+local SYNC_QUERY = "STOCK"
+local SYNC_JOIN_GAP = 12
+local SYNC_INTERVAL = 8
+local SYNC_REPLY_GAP = 3
 -- Gathering bonus on enemy-held ground (decision 0117): +30 %, in tenths.
 local PLUNDER_TENTHS = 3
 
 Stock.TYPES = TYPES
 Stock.GATHER_TICK = GATHER_TICK
 Stock.GATHER_AMOUNT = GATHER_AMOUNT
+Stock.SYNC_QUERY = SYNC_QUERY
 
 local FACTION_KEYS = { H = true, A = true }
 local CODE_STATUSES = { I = "IN", N = "NC", O = "OUT" }
@@ -150,9 +158,15 @@ function Stock:Send(kind, body, key)
 end
 
 -- A direct state (age 0) only from the authority; a relayed answer has age >= 1.
+-- A direct one also proves its sender's presence, so faction and status ride
+-- with it ("O" once the sender left).
 function Stock:SendState(st, age)
+  local here = self.here
+  local status = here and here.id == st.id and here.status
+  local code = status == "IN" and "I" or status == "NC" and "N" or "O"
+  local faction = WF.Capture and WF.Capture:MyFaction() or "H"
   return self:Send("X", st.id .. "," .. st.epoch .. "," .. st.seq .. "," .. st.stock .. "," .. st.n
-    .. "," .. Floor(age or 0), "X," .. st.id)
+    .. "," .. Floor(age or 0) .. "," .. faction .. "," .. code, "X," .. st.id)
 end
 
 function Stock:AuthorityStep(id, now, force)
@@ -179,7 +193,7 @@ function Stock:AuthorityStep(id, now, force)
     st.seq = st.seq + 1
     st.lastBroadcastAt = now
     st.recounted = nil
-    self:SendState(st, 0)
+    return self:SendState(st, 0)
   end
 end
 
@@ -202,9 +216,16 @@ function Stock:TakeOver(id, now)
   st.authority = Me()
   st.epochHolder = st.authority
   st.known, st.provisional, st.restored = true, nil, nil
+  st.hintSender = nil
   st.takeoverAt, st.explicitOut, st.replyAt = nil, nil, nil
+  st.replyAny, st.replyMatch, st.syncReply = nil, nil, nil
   Record("STOCK_AUTHORITY", { id = id, epoch = st.epoch })
   self:AuthorityStep(id, now, true)
+end
+
+function Stock:IsIdleDepleted(st, info, now)
+  return st.known and not st.provisional and st.n == 0 and self:AuthorityLost(st, now)
+    and Stock.Level(st, info, now) < info.capacity
 end
 
 function Stock:Maintain(id, st, now)
@@ -216,8 +237,14 @@ function Stock:Maintain(id, st, now)
     return
   end
   if st.replyAt and now >= st.replyAt then
-    st.replyAt = nil
-    self:SendState(st, math.max(1, Floor(now - st.at)))
+    if not st.syncReply or now >= (self.nextSyncReplyAt or 0) then
+      if not st.syncReply or self:IsIdleDepleted(st, info, now) then
+        if st.syncReply then self.nextSyncReplyAt = now + SYNC_REPLY_GAP end
+        local sent = self:SendState(st, math.max(1, Floor(now - st.at)))
+        if st.syncReply then Record("STOCK_SYNC_REPLY", { id = id, sent = sent }) end
+      end
+      st.replyAt, st.replyAny, st.replyMatch, st.syncReply = nil, nil, nil, nil
+    end
   end
   local present = self.here and self.here.id == id and self.here.status and me
   if not self:AuthorityLost(st, now) then
@@ -234,8 +261,9 @@ function Stock:Maintain(id, st, now)
       local delay = 2 + 3 * rank
       if st.explicitOut and rank == 0 then delay = 0 end
       local earliest = now + delay
-      if self.here.queried and earliest < self.here.enterAt + ENTRY_GRACE then
-        earliest = self.here.enterAt + ENTRY_GRACE
+      if self.here.queryAt then
+        -- Allow the entry retry and its reply to land before taking over.
+        earliest = math.max(earliest, self.here.queryAt + 2 * ENTRY_GRACE + ELIGIBILITY_INTERVAL)
       end
       st.takeoverAt = earliest
     elseif now >= st.takeoverAt then
@@ -276,7 +304,7 @@ function Stock:SeeReply(st, sender, matches)
   for name in pairs(st.replyAny) do any = any + 1 end
   for name in pairs(st.replyMatch) do match = match + 1 end
   if match >= REPLY_MATCHES or any >= REPLY_ANY then
-    st.replyAt, st.replyAny, st.replyMatch = nil, nil, nil
+    st.replyAt, st.replyAny, st.replyMatch, st.syncReply = nil, nil, nil, nil
   end
 end
 
@@ -286,15 +314,44 @@ function Stock:OnQuery(sender, id, now)
   if not st or not st.known or st.provisional then return true end
   if st.authority and st.authority == Me() then
     self:AuthorityStep(id, now, true)
-  elseif not st.replyAt then
-    st.replyAt, st.replyAny, st.replyMatch = now + 0.5 + math.random() * 2.5, nil, nil
+  else
+    if not st.replyAt then st.replyAt = now + 0.5 + math.random() * 2.5 end
+    st.syncReply = nil
+  end
+  return true
+end
+
+function Stock:OnJoined(now)
+  now = now or Now()
+  if self.lastSyncAt and now - self.lastSyncAt < SYNC_JOIN_GAP then return end
+  self.lastSyncAt, self.syncAt, self.syncAttempts, self.syncSent = now, now + 1, 0, 0
+end
+
+function Stock:OnSyncQuery(now)
+  if now < (self.nextSyncQueryAt or 0) then return true end
+  self.nextSyncQueryAt = now + SYNC_REPLY_GAP
+  local here = self.here
+  local active = here and here.status and self.states[here.id]
+  if active and active.authority and active.authority == Me() and now >= (self.nextSyncReplyAt or 0) then
+    local info = self:Info(active.id)
+    if info and Stock.Level(active, info, now) < info.capacity then
+      self.nextSyncReplyAt = now + SYNC_REPLY_GAP
+      local sent = self:AuthorityStep(active.id, now, true)
+      Record("STOCK_SYNC_REPLY", { id = active.id, sent = sent })
+    end
+  end
+  for id, st in pairs(self.states) do
+    local info = self:Info(id)
+    if not st.replyAt and info and self:IsIdleDepleted(st, info, now) then
+      st.replyAt, st.syncReply = now + 0.5 + math.random() * 2.5, true
+    end
   end
   return true
 end
 
 -- parts: the X fields after the event id, starting with the POI.
 function Stock:ParseState(parts)
-  if #parts ~= 6 then return nil, "bad X field count" end
+  if #parts ~= 8 then return nil, "bad X field count" end
   local info = self:Info(parts[1])
   if not info then return nil, "unknown resource POI" end
   local f = {
@@ -304,8 +361,11 @@ function Stock:ParseState(parts)
     stock = Int(parts[4], info.capacity),
     n = Int(parts[5], MAX_GATHERERS),
     age = Int(parts[6], 3600),
+    faction = parts[7],
+    status = CODE_STATUSES[parts[8]],
   }
   if not f.epoch or not f.seq or not f.stock or not f.n or not f.age then return nil, "bad X number" end
+  if not FACTION_KEYS[f.faction] or not f.status then return nil, "bad X sender" end
   return f
 end
 
@@ -327,7 +387,10 @@ function Stock:OnStateMessage(sender, f, now)
   local st = self:GetState(id)
   local me = Me()
   if f.age == 0 then
-    if not WF.Capture:HasPresence(id, sender, now) then return self:Reject("stock without presence", sender) end
+    local stays = f.status ~= "OUT"
+    if not stays and not WF.Capture:HasPresence(id, sender, now) then
+      return self:Reject("stock without presence", sender)
+    end
     WF.Capture:RefreshPresence(id, sender, now)
     -- A provisional or restored stock never refuses a live one.
     if st.known and not st.provisional then
@@ -343,26 +406,45 @@ function Stock:OnStateMessage(sender, f, now)
         end
       end
     end
+    -- Only an accepted state counts as the sender's P: a late or repeated one
+    -- never brings back a player who left.
+    if stays then WF.Capture:OnPresenceMessage(sender, id, f.faction, f.status, now, "R") end
   else
     -- A relayed answer: a starting point for display, never relayed again and
     -- never stronger than a direct state.
     self:SeeReply(st, sender, f.epoch == st.epoch and f.seq == st.seq)
-    if st.known then return true end
+    if st.known then
+      if not st.provisional then return true end
+      if f.epoch == st.epoch then
+        if f.seq < st.seq or (f.seq == st.seq and sender >= st.hintSender) then return true end
+      elseif not WF.Serial.Newer(f.epoch, st.epoch) then
+        return true
+      end
+    end
     st.stock, st.n, st.epoch, st.seq = f.stock, f.n, f.epoch, f.seq
     st.at = now - f.age
     st.lastStateAt = st.at
     st.known, st.provisional, st.restored = true, true, nil
+    st.hintSender = sender
     st.authority, st.epochHolder = nil, nil
+    if self.lastSyncAt and now - self.lastSyncAt <= SYNC_JOIN_GAP + SYNC_INTERVAL then
+      Record("STOCK_SYNC_RECEIVE", { id = id, epoch = f.epoch, seq = f.seq })
+    end
     return true
   end
   local wasMine = st.authority ~= nil and st.authority == me
+  if not st.known and self.lastSyncAt and now - self.lastSyncAt <= SYNC_JOIN_GAP + SYNC_INTERVAL then
+    Record("STOCK_SYNC_RECEIVE", { id = id, epoch = f.epoch, seq = f.seq })
+  end
   st.stock, st.n, st.epoch, st.seq = f.stock, f.n, f.epoch, f.seq
   st.at = now
   st.lastStateAt = now
   st.known, st.provisional, st.restored = true, nil, nil
+  st.hintSender = nil
   st.authority = sender
   st.epochHolder = sender
   st.takeoverAt, st.explicitOut, st.replyAt = nil, nil, nil
+  st.replyAny, st.replyMatch, st.syncReply = nil, nil, nil
   st.recounted = nil
   if wasMine then Record("STOCK_STEP_DOWN", { id = id, winner = sender }) end
   return true
@@ -377,14 +459,18 @@ function Stock:OnMessage(kind, parts, sender, now)
     if not f then return self:Reject(err, sender) end
     return self:OnStateMessage(sender, f, now)
   end
+  if kind == "Q" and id == SYNC_QUERY then
+    if #parts ~= 1 then return self:Reject("bad stock sync query", sender) end
+    return self:OnSyncQuery(now)
+  end
   if not self:Resource(id) then return self:Reject("unknown resource POI", sender) end
   if kind == "P" then
-    -- Gatherers only use the 10 s cadence: a vanished one drains at most 25 s.
+    -- Gatherers only use the R cadence: a vanished one drains at most 75 s.
     local status = CODE_STATUSES[parts[3]]
-    if #parts ~= 4 or not FACTION_KEYS[parts[2]] or not status or parts[4] ~= "F" then
+    if #parts ~= 4 or not FACTION_KEYS[parts[2]] or not status or parts[4] ~= "R" then
       return self:Reject("bad P", sender)
     end
-    return WF.Capture:OnPresenceMessage(sender, id, parts[2], status, now, "F")
+    return WF.Capture:OnPresenceMessage(sender, id, parts[2], status, now, "R")
   elseif kind == "Q" then
     if #parts ~= 1 then return self:Reject("bad Q", sender) end
     return self:OnQuery(sender, id, now)
@@ -420,14 +506,28 @@ function Stock:UpdateHere(now, force)
   local changed = status ~= here.status
   here.status, here.reason = status, reason
   capture:SetPresence(here.id, me, faction, status, now)
-  if force or changed or now - here.lastPresenceAt >= PRESENCE_INTERVAL then
+  local st = self.states[here.id]
+  local last, interval = here.lastPresenceAt, PRESENCE_INTERVAL
+  if st and st.authority == me then
+    last, interval = math.max(last, st.lastBroadcastAt), AUTHORITY_PRESENCE_INTERVAL
+  end
+  if force or changed or now - last >= interval then
     here.lastPresenceAt = now
-    capture:SendPresence(here.id, status, "F")
+    capture:SendPresence(here.id, status, "R")
   end
   if status == "IN" then
     if not here.nextGatherAt then here.nextGatherAt = now + GATHER_TICK end
   else
     here.nextGatherAt = nil
+  end
+  if not st.known then
+    if not here.queryAt then
+      here.queryAt = now
+      self:Send("Q", here.id)
+    elseif not here.retriedQuery and now >= here.queryAt + ENTRY_GRACE then
+      here.retriedQuery = true
+      self:Send("Q", here.id)
+    end
   end
 end
 
@@ -475,13 +575,9 @@ function Stock:Plunder(resource, amount)
 end
 
 function Stock:Enter(id, now)
-  self.here = { id = id, enterAt = now, lastPresenceAt = -1000 }
-  local st = self:GetState(id)
+  self.here = { id = id, lastPresenceAt = -1000 }
+  self:GetState(id)
   self:UpdateHere(now, true)
-  if not st.known then
-    self.here.queried = true
-    self:Send("Q", id)
-  end
 end
 
 function Stock:Leave(id, now)
@@ -496,7 +592,7 @@ function Stock:Leave(id, now)
     st.authority = nil
   end
   if st then st.takeoverAt = nil end
-  if here and here.status then WF.Capture:SendPresence(id, "OUT", "F") end
+  if here and here.status then WF.Capture:SendPresence(id, "OUT", "R") end
 end
 
 function Stock:OnPresenceChange(area, previous)
@@ -563,6 +659,19 @@ end
 function Stock:Tick(now)
   if not self.loaded then self:Load() end
   if not self.loaded then return end
+  -- Held, never dropped, while this client may not talk (below level 5): it
+  -- leaves as soon as it can (decision UW-0008, as decision 0066 for owners).
+  if self.syncAt and now >= self.syncAt and (not WF.Capture or WF.Capture:CanTalk()) then
+    self.syncAttempts = self.syncAttempts + 1
+    local sent = self:Send("Q", SYNC_QUERY, "Q," .. SYNC_QUERY)
+    if sent then self.syncSent = self.syncSent + 1 end
+    Record("STOCK_SYNC_REQUEST", { attempt = self.syncAttempts, sent = sent })
+    if self.syncSent >= 2 or self.syncAttempts >= 4 then
+      self.syncAt = nil
+    else
+      self.syncAt = now + (sent and SYNC_INTERVAL or ELIGIBILITY_INTERVAL)
+    end
+  end
   if self.here and (not self.lastEligibilityAt or now - self.lastEligibilityAt >= ELIGIBILITY_INTERVAL) then
     self.lastEligibilityAt = now
     self:UpdateHere(now, false)

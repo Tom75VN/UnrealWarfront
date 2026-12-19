@@ -55,6 +55,7 @@ local REPEAT_AFTER = 10
 -- queue has room, so catch-up never delays a capture state (rule R13).
 local QUERY_DELAY = 12
 local QUERY_GAP = 60
+local QUERY_RETRY = 30
 local REPLY_MIN = 0.5
 local REPLY_SPREAD = 2.5
 local REPLY_MATCHES = 2
@@ -527,6 +528,7 @@ function Scout:OnMessage(kind, parts, sender, now)
     self:Learn(sender, f, true, now)
     return true
   elseif kind == "SL" then
+    self.queryHeard = true
     -- A whispered answer ends our addressed rounds (decision 0077 § 5f).
     if WF.Capture and WF.Capture.addressedFrom then self.pullAnswered = true end
     if #parts ~= 9 then return self:Reject("bad SL field count", sender) end
@@ -569,6 +571,7 @@ function Scout:OnJoined(now)
   if self.askedAt and now - self.askedAt < QUERY_GAP then return false end
   self.askedAt = now
   self.queryAt = now + QUERY_DELAY
+  self.queryRetried, self.queryCheckAt = nil, nil
   return true
 end
 
@@ -629,10 +632,17 @@ end
 function Scout:Tick(now)
   if not self.loaded then self:Load() end
   if not self.loaded then return end
-  if self.queryAt and now >= self.queryAt then
-    self.queryAt = nil
+  local capture = WF.Capture
+  if self.queryAt and now >= self.queryAt
+      and (not capture or type(capture.CanTalk) ~= "function" or capture:CanTalk()) then
+    -- Decision UW-0010: held while this client may not talk (below level 5);
+    -- one more request when no answer was heard (a lost request or answers).
+    self.queryAt, self.queryHeard, self.queryCheckAt = nil, nil, now + QUERY_RETRY
     self:Send("SQ", "*")
     self:PullAddressed(now)
+  elseif self.queryCheckAt and now >= self.queryCheckAt then
+    self.queryCheckAt = nil
+    if not self.queryHeard and not self.queryRetried then self.queryRetried, self.queryAt = true, now end
   end
   if self.replyAt and now >= self.replyAt then self:Answer(now) end
   if #self.out > 0 and now >= (self.nextSendAt or 0) and QueueRoom() then

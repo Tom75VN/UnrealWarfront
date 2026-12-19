@@ -14,7 +14,8 @@ function Page:ScrollTo(offset)
   if offset > self.range then offset = self.range end
   if offset < 0 then offset = 0 end
   self.offset = offset
-  self.scroll:SetVerticalScroll(offset)
+  if Window.host then K.Place(self.sheet,self.sheet:GetParent(),0,offset)
+  else self.scroll:SetVerticalScroll(offset) end
   local bar, view = self.bar, self.viewHeight
   if self.range <= 0 then
     bar.thumbHeight = nil
@@ -72,16 +73,45 @@ end
 -- One label per wrapped line, so every height is known at once.
 function Page:Render()
   local sheet, y = self.sheet, 0
+  local pool = self.pool
+  for _, pieces in pairs(pool) do pieces.used = 0 end
+  local function Take(kind, create)
+    local pieces = pool[kind] or { used = 0 }
+    pool[kind] = pieces
+    local index = pieces.used + 1
+    pieces.used = index
+    local piece = pieces[index]
+    if not piece then
+      piece = create()
+      pieces[index] = piece
+    end
+    piece:ClearAllPoints()
+    piece:Show()
+    return piece
+  end
   local function Add(template, text, x, color)
+    template = WF.Text.Key(template)
     local top = y
-    for _, line in ipairs(WF.Text.Split(template, text, self.sheetWidth - x)) do
-      local piece = K.Skin():Text(sheet, template)
-      piece:SetPoint("TOPLEFT", sheet, "TOPLEFT", x, -y)
+    local function Label()
+      local piece = K.Skin():Text(sheet, template, nil, nil, true)
       if color then K.Skin():Color(piece, color) end
+      return piece
+    end
+    for _, line in ipairs(WF.Text.Split(template, text, self.sheetWidth - x)) do
+      local piece = Take(template, Label)
+      piece:SetPoint("TOPLEFT", sheet, "TOPLEFT", x, -y)
       piece:SetText(line)
       y = y + WF.Text.LineHeight(template)
     end
     return top
+  end
+  local function Dot()
+    local dot = sheet:CreateTexture(nil, "ARTWORK")
+    dot:SetTexture("Interface\\Buttons\\WHITE8X8")
+    dot:SetVertexColor(1, 0.82, 0)
+    dot:SetWidth(4)
+    dot:SetHeight(4)
+    return dot
   end
   for index, release in ipairs(WF.Changelog or {}) do
     if index > 1 then y = y + UI.VERSION_GAP end
@@ -93,14 +123,12 @@ function Page:Render()
       for _, line in ipairs(section[2]) do
         y = y + UI.AFTER_LINE
         local top = Add("GameFontHighlightSmall", WF.L(line), UI.BULLET)
-        local dot = sheet:CreateTexture(nil, "ARTWORK")
-        dot:SetTexture("Interface\\Buttons\\WHITE8X8")
-        dot:SetVertexColor(1, 0.82, 0)
-        dot:SetWidth(4)
-        dot:SetHeight(4)
-        dot:SetPoint("TOPLEFT", sheet, "TOPLEFT", 3, -top - 4)
+        Take("dot", Dot):SetPoint("TOPLEFT", sheet, "TOPLEFT", 3, -top - 4)
       end
     end
+  end
+  for _, pieces in pairs(pool) do
+    for index = pieces.used + 1, #pieces do pieces[index]:Hide() end
   end
   sheet:SetHeight(math.max(1, y + UI.AFTER_LINE))
   self.range = math.max(0, y + UI.AFTER_LINE - self.viewHeight)
@@ -114,16 +142,31 @@ function Page:Build()
   scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", UI.PAD, -UI.TOP)
   scroll:SetWidth(width)
   scroll:SetHeight(K.CONTENT_HEIGHT - UI.TOP - 10)
-  local sheet = create("Frame", nil, scroll)
+  local view = Window.host and Window.Mobile.Reader(self,scroll,width,K.CONTENT_HEIGHT-UI.TOP-10)
+  local sheet = create("Frame", nil, view or scroll)
   sheet:SetWidth(width)
   sheet:SetHeight(1)
-  scroll:SetScrollChild(sheet)
+  if not view then scroll:SetScrollChild(sheet) end
   self.scroll, self.sheet, self.sheetWidth = scroll, sheet, width
   self.viewHeight, self.offset, self.range = K.CONTENT_HEIGHT - UI.TOP - 10, 0, 0
+  self.pool = {}
   K.Skin():OnWheel(scroll, function(delta) self:ScrollTo(self.offset - delta * UI.WHEEL) end)
   self:BuildBar(panel)
-  self:Render()
-  self:ScrollTo(0)
+  if view then
+    panel.wfMobile.OnWidth(panel, function(room)
+      local sheetWidth = room - 2 * UI.PAD - UI.BAR - 2
+      scroll:SetWidth(sheetWidth)
+      view:SetWidth(sheetWidth)
+      sheet:SetWidth(sheetWidth)
+      self.sheetWidth = sheetWidth
+      K.Place(self.bar, panel, room - 6 - UI.BAR, -UI.TOP)
+      self:Render()
+      self:ScrollTo(self.offset)
+    end)
+  else
+    self:Render()
+    self:ScrollTo(0)
+  end
   -- Opened again: back to the newest version.
   scroll:SetScript("OnShow", function() self:ScrollTo(0) end)
 end

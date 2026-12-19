@@ -7,10 +7,8 @@ local WF = Warfront
 --   * the member list: ListChannelByName asks the server, which answers with
 --     CHAT_MSG_CHANNEL_LIST lines (text "name, *name, @name"). Asked only
 --     while the Players page is open; the client has no channel roster API;
---   * the players heard: every Warfront line on the channel carries its
---     author's name, race and class, written by the server. They stay listed
---     HEARD_TTL s, so the page also works where no list comes back.
--- Faction and class are known for the players heard only. Display only.
+--   * players heard on the channel stay listed for HEARD_TTL seconds.
+-- Faction details are display only.
 local Players = {
   CHANNEL = "Warfront",
   -- A new request while the page is open; never more than one per MIN_GAP.
@@ -26,6 +24,7 @@ local Players = {
   names = {},
   -- name -> "group" | "guild" for players known beyond the channel.
   tags = {},
+  localFactions = {},
   -- name -> { faction, class } of the players heard.
   info = {},
   heard = {}, -- name -> time of the last line
@@ -45,6 +44,7 @@ local Players = {
 WF.Players = Players
 
 local SIDES = { A = "Alliance", H = "Horde" }
+local VISIBLE_UNITS = { "target", "mouseover", "focus" }
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -104,6 +104,32 @@ function Players:Heard(sender, side, class, now)
   end
   info.faction = SIDES[side] or info.faction
   if type(class) == "string" and class ~= "" then info.class = string.upper((string.gsub(class, "%s", ""))) end
+  return info
+end
+
+function Players:HearFaction(sender, side, session, sequence, now)
+  if side ~= "A" and side ~= "H" then return false end
+  local name = Players.CleanName(sender)
+  if not name then return false end
+  local info = self.info[name]
+  local claim = info and info[side]
+  if claim and claim.session == session and claim.sequence >= sequence then return false end
+  info = self:Heard(name, nil, nil, now)
+  if not info then return false end
+  info[side] = { session = session, sequence = sequence, at = now }
+  self.dirty = true
+  return true
+end
+
+function Players:Faction(name, now)
+  local localFaction = self.localFactions[name]
+  if localFaction then return localFaction end
+  local info = self.info[name]
+  if not info then return nil end
+  if info.faction then return info.faction end
+  local alliance = info.A ~= nil and now - info.A.at <= self.HEARD_TTL
+  local horde = info.H ~= nil and now - info.H.at <= self.HEARD_TTL
+  if alliance ~= horde then return alliance and SIDES.A or SIDES.H end
 end
 
 -- One line of the member list.
@@ -137,12 +163,42 @@ end
 function Players:KnowMyself()
   local me = MyName()
   self.me = me
-  if not me or (self.info[me] and self.info[me].faction) then return end
+  if not me then return end
   local info = self.info[me] or {}
   local faction, unitClass = GetGlobal("UnitFactionGroup"), GetGlobal("UnitClass")
-  if type(faction) == "function" then info.faction = (faction("player")) end
-  if type(unitClass) == "function" then info.class = select(2, unitClass("player")) end
+  local value = type(faction) == "function" and faction("player")
+  if value == SIDES.A or value == SIDES.H then info.faction = value end
+  if not info.class and type(unitClass) == "function" then info.class = select(2, unitClass("player")) end
   self.info[me] = info
+  return info.faction
+end
+
+function Players:ReadLocalFactions(seen, tags, myFaction)
+  local factions = {}
+  self.localFactions = factions
+  if myFaction then
+    if seen[self.me] then factions[self.me] = myFaction end
+    for name, tag in pairs(tags) do
+      if tag == "guild" then factions[name] = myFaction end
+    end
+  end
+  local api = WF.Compat and WF.Compat.api
+  if not api or not api.UnitIsPlayer or not api.UnitName or not api.UnitFactionGroup then return end
+  local function ReadUnit(unit)
+    if not api.UnitIsPlayer(unit) then return end
+    local name = Players.CleanName((api.UnitName(unit)))
+    if not name or not seen[name] then return end
+    local faction = api.UnitFactionGroup(unit)
+    if faction == SIDES.A or faction == SIDES.H then factions[name] = faction end
+  end
+  for index = 1, #VISIBLE_UNITS do ReadUnit(VISIBLE_UNITS[index]) end
+  local raid, party = GetGlobal("GetNumRaidMembers"), GetGlobal("GetNumPartyMembers")
+  local raidCount = raid and raid() or 0
+  if raidCount > 0 then
+    for index = 1, raidCount do ReadUnit("raid" .. index) end
+  elseif party then
+    for index = 1, party() or 0 do ReadUnit("party" .. index) end
+  end
 end
 
 function Players:Read(now)
@@ -160,8 +216,10 @@ function Players:Read(now)
     else
       self.heard[name] = nil
       self.heardCount = self.heardCount - 1
-      if not self.listed[name] then self.info[name] = nil end
     end
+  end
+  for name in pairs(self.info) do
+    if name ~= self.me and not self.heard[name] and not self.listed[name] then self.info[name] = nil end
   end
   for name in pairs(self.listed) do Add(name) end
   local transport = WF.Transport
@@ -172,13 +230,14 @@ function Players:Read(now)
         local name = Players.CleanName(list[index].name)
         if name then
           Add(name)
-          tags[name] = list[index].tag
+          if seen[name] then tags[name] = list[index].tag end
         end
       end
     end
   end
-  self:KnowMyself()
+  local myFaction = self:KnowMyself()
   if self:Joined() then Add(self.me) end
+  self:ReadLocalFactions(seen, tags, myFaction)
   table.sort(names)
   self.names, self.tags, self.count = names, tags, #names
   if #names > 0 then self.updatedAt = now end

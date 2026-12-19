@@ -30,6 +30,13 @@ local SIZES = {
 local DEFAULT_TEMPLATE = "GameFontHighlightSmall"
 local CACHE_MAX = 3000
 
+-- The mobile window draws its labels at its own sizes (Text.SetSizes: template
+-- name -> size). Such a label carries the key "<template>@m", so every width
+-- and height measured for it uses that size, while the same template meant for
+-- the HUD or a tooltip keeps its native one.
+local MOBILE = "@m$"
+local sizes
+
 local holder
 local measures = {}
 local heights = {}
@@ -38,6 +45,49 @@ local widths, cached = {}, 0
 local function Global(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
   return _G and _G[name] or nil
+end
+
+local function BaseOf(template)
+  return (string.gsub(template, MOBILE, ""))
+end
+
+local function SizeOf(template)
+  if sizes and string.find(template, MOBILE) then return sizes[BaseOf(template)] end
+  return nil
+end
+
+-- Draws `label` at the size of its key (stock font file, as the mobile window's
+-- own labels do); a label without one is left alone.
+local function Face(label, template)
+  local size = SizeOf(template)
+  if not size or type(label.SetFont) ~= "function" then return end
+  local font = type(label.GetFont) == "function" and label:GetFont() or nil
+  if type(font) ~= "string" or not string.find(string.lower(font), "^fonts[\\/]") then
+    font = "Fonts\\FRIZQT__.TTF"
+  end
+  pcall(label.SetFont, label, font, size)
+end
+
+function Text.BaseOf(template)
+  return BaseOf(template or DEFAULT_TEMPLATE)
+end
+
+-- Turns the sizes on (a table) or off (nil); measurements start again.
+function Text.SetSizes(map)
+  sizes = map
+  measures, heights, widths, cached = {}, {}, {}, 0
+end
+
+-- The key to measure and draw `template` with in the mobile window; `large`
+-- takes the heading size of the same colour. Unchanged without sizes.
+function Text.Key(template, large)
+  template = template or DEFAULT_TEMPLATE
+  if not sizes or string.find(template, MOBILE) then return template end
+  if large and not string.find(template, "Large$") then
+    template = (string.gsub(template, "Small$", "")) .. "Large"
+  end
+  if sizes[template] then return template .. "@m" end
+  return template
 end
 
 local function Measure(template)
@@ -55,8 +105,9 @@ local function Measure(template)
     end
   end
   local ok, made
-  if holder then ok, made = pcall(holder.CreateFontString, holder, nil, "ARTWORK", template) end
+  if holder then ok, made = pcall(holder.CreateFontString, holder, nil, "ARTWORK", BaseOf(template)) end
   if ok and made then
+    Face(made, template)
     made:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0)
     measures[template] = made
     return made
@@ -75,7 +126,7 @@ local function Estimate(template, value)
   local plain = Plain(value)
   local chars = string.len((string.gsub(plain, "[\128-\191]", "")))
     + string.len((string.gsub(plain, "[^\224-\247]", "")))
-  return chars * (SIZES[template] or 12) * 0.52
+  return chars * (SizeOf(template) or SIZES[BaseOf(template)] or 12) * 0.52
 end
 
 -- The width of one line of text in a template.
@@ -108,7 +159,7 @@ end
 function Text.LineHeight(template)
   template = template or DEFAULT_TEMPLATE
   if heights[template] then return heights[template] end
-  local size = SIZES[template] or 12
+  local size = SizeOf(template) or SIZES[BaseOf(template)] or 12
   local label = Measure(template)
   if label then
     label:SetText("Ag")
@@ -262,11 +313,26 @@ function Text.TemplateOf(label)
 end
 
 function Text.SetTemplate(label, template)
-  if not label or label.wfTemplate == template then return end
-  local font = Global(template)
+  if not label then return end
+  if label.wfSized then template = Text.Key(template) end
+  if label.wfTemplate == template then return end
+  local font = Global(BaseOf(template))
   if type(label.SetFontObject) == "function" and font then
-    if pcall(label.SetFontObject, label, font) then label.wfTemplate = template end
+    if pcall(label.SetFontObject, label, font) then
+      label.wfTemplate = template
+      if label.wfSized then Face(label, template) end
+    end
   end
+end
+
+-- A label of the mobile window: bound to its key and drawn at its size.
+function Text.BindSized(label, template)
+  Text.Bind(label, template)
+  if label and SizeOf(template) then
+    label.wfSized = true
+    Face(label, template)
+  end
+  return label
 end
 
 -- The width of the text a label shows now.
@@ -284,9 +350,9 @@ function Text.SetFitted(label, value, room, keepSize)
     for _, ladder in ipairs(LADDERS) do
       local from
       for index = 1, #ladder do
-        if ladder[index] == base then from = index end
+        if ladder[index] == BaseOf(base) then from = index end
         if from and Global(ladder[index]) then
-          chosen = ladder[index]
+          chosen = label.wfSized and Text.Key(ladder[index]) or ladder[index]
           if Text.Width(chosen, value) <= room then break end
         end
       end

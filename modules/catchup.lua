@@ -57,13 +57,25 @@ local DIGEST_DELAY = 10
 local SERIES_GAP = 60
 local RETRY_DELAY = 30
 local MAX_RETRIES = 2
+-- A game that drew no frame for this long (a phone app left in front) may have
+-- missed lines: the join's requests are asked again (decision UW-0014).
+local PAUSE_GAP = 300
 local GROUPS_PER_DIGEST = 20
 local MAX_DIGEST_PARTS = 3
 local ENTRIES_PER_LINE = 10
 local MAX_LINE_PARTS = 4
 local SENIORITY = 300
-local LOCAL_DELAY, LOCAL_SPREAD = 1, 2
-local PEER_DELAY, PEER_SPREAD = 3, 3
+-- Decision UW-0009: the answer delay falls from FIRST + RANGE to FIRST as the
+-- channel session ages from SENIORITY to FULL, plus SPREAD at random; a LOCAL
+-- witness answers LOCAL sooner (never under MIN). A client holding a newer
+-- unconfirmed owner for the map may be behind: it waits RANGE + SPREAD more,
+-- after every up-to-date client. Values proposed, not measured.
+local ANSWER = { FIRST = 1, RANGE = 4, SPREAD = 1, LOCAL = 1, MIN = 0.5, FULL = 3600 }
+Catchup.ANSWER = ANSWER
+-- Decision UW-0009: a series that heard no answer at all may have met only
+-- clients under SENIORITY. Once, SENIORITY + U(0, LATE_SPREAD) s after its
+-- start, a late series asks again: whoever was there is senior by then.
+local LATE_SPREAD = 60
 -- Rule R14 with two answers: drop ours after two answers carrying our own
 -- hash, or four answers of any hash, for that map.
 local ANSWER_MATCHES = 2
@@ -285,6 +297,7 @@ function Catchup:RequestSeries(now)
   self.retries = 0
   self.sendTries = 0
   self.series = self.series + 1
+  self.lateArmed, self.lateAt, self.seriesHeard = true, nil, nil
   return true
 end
 
@@ -352,7 +365,8 @@ function Catchup:HintAge(now)
   return oldest
 end
 
--- Retry only while an answer seen still carries another hash than ours.
+-- After the first retry, retry only while an answer seen still carries another
+-- hash than ours.
 function Catchup:StillDiffers()
   if not self.round then return false end
   local groups = self:Groups()
@@ -405,10 +419,35 @@ function Catchup:OnDigestLine(parts, sender, now)
   return true
 end
 
+-- Whether a live unconfirmed owner, or the imported cloud snapshot
+-- (Capture:CloudHint), beats our registry on one of these POIs: someone
+-- claims newer than we hold, so our answer may be stale. Only delays it.
+function Catchup:Behind(ids, now)
+  local cloud = type(Capture.CloudHint) == "function"
+  for index = 1, #(ids or {}) do
+    local id = ids[index]
+    if Capture:BestHint(id, now) or (cloud and Capture:CloudHint(id)) then return true end
+  end
+  return false
+end
+
+-- Decision UW-0009: the longest channel session first, a possibly behind
+-- client last. A dropped answer (skipped) still goes first at the retry, so
+-- it brings the third sender the quorum needs, unless it may be behind.
+function Catchup:AnswerDelay(code, ids, hasLocal, now)
+  local since = self.joinedAt or self.onlineAt or now
+  local share = math.max(0, math.min(1, (now - since - SENIORITY) / (ANSWER.FULL - SENIORITY)))
+  local delay = ANSWER.FIRST + ANSWER.RANGE * (1 - share) + ANSWER.SPREAD * math.random()
+  if self:Behind(ids, now) then return delay + ANSWER.RANGE + ANSWER.SPREAD end
+  if self.skipped[code] then return SKIPPED_DELAY + math.random() * SKIPPED_SPREAD end
+  if hasLocal then delay = math.max(ANSWER.MIN, delay - ANSWER.LOCAL) end
+  return delay
+end
+
 -- Only a peer in the channel for SENIORITY seconds answers, for each map whose
--- hash differs and whose registry is not empty; LOCAL entries answer sooner.
+-- hash differs and whose registry is not empty; the longest session sooner.
 function Catchup:OnDigest(sender, list, now)
-  if not self:Senior(now) then return end
+  if not self:Senior(now) or not Capture:CanTalk() then return end
   local groups = self:Groups()
   local budget = LINES_PER_DIGEST
   for index = 1, #list do
@@ -428,9 +467,7 @@ function Catchup:OnDigest(sender, list, now)
           if entries[entry].source == "LOCAL" then hasLocal = true end
           entry = entry + 1
         end
-        local delay = hasLocal and LOCAL_DELAY + math.random() * LOCAL_SPREAD
-          or PEER_DELAY + math.random() * PEER_SPREAD
-        if self.skipped[code] then delay = SKIPPED_DELAY + math.random() * SKIPPED_SPREAD end
+        local delay = self:AnswerDelay(code, ids, hasLocal, now)
         self.pending[code] = { at = now + delay, hash = mine, any = {}, match = {}, anyCount = 0, matchCount = 0 }
       end
     end
@@ -482,6 +519,8 @@ function Catchup:OnAnswerLine(parts, sender, now)
   local code, hash, entries = self:ParseAnswer(parts)
   if not code then return Capture:Reject("bad OL", sender) end
 
+  -- Any valid answer proves a senior client hears the channel (late series).
+  self.seriesHeard = true
   self:SeeAnswer(code, hash, sender, now)
   if self.round and self.round.mine[code] then
     local hashes = self.round.answers[code] or {}
@@ -491,7 +530,39 @@ function Catchup:OnAnswerLine(parts, sender, now)
     self.round.answers[code] = hashes
   end
   self:NoteEntries(code, entries, sender, now)
+  if not Capture.addressedFrom then self:MaybeCorrect(code, hash, entries, now) end
   return true
+end
+
+-- Decision UW-0010: an answer heard on the channel that carries an owner older
+-- than our confirmed registry is stale. Whoever asked (and every listener)
+-- would keep it: we answer that map too, even under SENIORITY, through the
+-- usual delayed, cancellable pending answer (rule R14). Our registry only
+-- leaves as hints, so the quorum still decides; nothing older ever answers.
+function Catchup:MaybeCorrect(code, theirs, entries, now)
+  if self.pending[code] then return end
+  local answered = self.answeredAt[code]
+  if answered and now - answered < ANSWER_GAP then return end
+  local stale = false
+  for index = 1, #entries do
+    local _, generation = Capture:GetOwner(entries[index].id)
+    if generation and generation > entries[index].generation then
+      stale = true
+      break
+    end
+  end
+  if not stale or not Capture:CanTalk() then return end
+  local ids = self:Groups()[code]
+  if not ids then return end
+  local mine, own = self:Hash(ids)
+  if mine == theirs or #own == 0 then return end
+  local hasLocal = false
+  for index = 1, #own do
+    if own[index].source == "LOCAL" then hasLocal = true end
+  end
+  self.corrections = (self.corrections or 0) + 1
+  self.pending[code] = { at = now + self:AnswerDelay(code, ids, hasLocal, now), hash = mine, any = {}, match = {},
+    anyCount = 0, matchCount = 0 }
 end
 
 function Catchup:SeeAnswer(code, hash, sender, now)
@@ -811,8 +882,31 @@ local function QueueRoom()
   return queue:Pending() < QUEUE_ROOM
 end
 
+-- The same questions as a channel join, each under its own minimum gap. Nothing
+-- to ask again before a first series of this session.
+function Catchup:Resume(now)
+  if not self.lastSeriesAt then return false end
+  -- The new series replaces a retry that was waiting.
+  if self:RequestSeries(now) then self.sentAt = nil end
+  -- Battles wait for the answers, as after loading.
+  if WF.Attack and WF.Attack.loaded then WF.Attack.loadedAt = now end
+  local modules = { WF.Stock, WF.Scout, WF.Attack, WF.Front }
+  for index = 1, 4 do
+    local module = modules[index]
+    if module and module.OnJoined then
+      local ok, err = pcall(module.OnJoined, module, now)
+      if not ok and WF.RecordError then WF.RecordError("catch-up resume", err) end
+    end
+  end
+  Record("CATCHUP_RESUME", { series = self.series })
+  return true
+end
+
 function Catchup:Tick(now)
   if not self.onlineAt then self.onlineAt = now end
+  local paused = self.seenAt and now - self.seenAt >= PAUSE_GAP
+  self.seenAt = now
+  if paused then self:Resume(now) end
   if now >= self.pullCheckAt then
     self.pullCheckAt = now + PULL.CHECK
     self:MaybePull(now)
@@ -831,13 +925,31 @@ function Catchup:Tick(now)
       end
     end
   elseif self.sentAt and now - self.sentAt >= RETRY_DELAY then
-    if self.retries < MAX_RETRIES and self:StillDiffers() then
+    -- Decision UW-0009: the first retry always leaves. A map whose every answer
+    -- was lost looks like a map that matches; one more OD costs one line, and
+    -- peers whose hash matches stay silent.
+    if self.retries < MAX_RETRIES and (self.retries == 0 or self:StillDiffers()) then
       if Capture:CanTalk() then
         self.retries = self.retries + 1
         self:SendDigest(now)
       end
     else
       self.sentAt = nil
+      if self.lateArmed and not self.seriesHeard and self.lastSeriesAt then
+        self.lateAt = math.max(now, self.lastSeriesAt + SENIORITY + math.random() * LATE_SPREAD)
+      end
+      self.lateArmed = nil
+    end
+  elseif self.lateAt and now >= self.lateAt then
+    -- Held while this client may not talk, like any series.
+    if Capture:CanTalk() then
+      self.lateAt = nil
+      self.lates = (self.lates or 0) + 1
+      self.lastSeriesAt = now
+      self.digestAt = now
+      self.retries = 0
+      self.sendTries = 0
+      Record("CATCHUP_LATE", { series = self.series })
     end
   elseif self.lastSeriesAt and now >= self.refreshCheckAt and now - self.lastSeriesAt >= REFRESH_GAP then
     self.refreshCheckAt = now + REFRESH_CHECK
@@ -922,7 +1034,7 @@ function Catchup:Summary()
   return "catch-up digests=" .. self.digests .. " answers=" .. self.answers .. " pending=" .. pending
     .. " queued=" .. #self.out .. " ignored=" .. self.ignored .. " promoted=" .. Capture.promoted
     .. " held=" .. (self.digestAt and "yes" or "no") .. " refreshes=" .. self.refreshes
-    .. " series=" .. self.series .. " guildPeers=" .. self.peerCount .. " pulls=" .. self.pulls
+    .. " series=" .. self.series .. " late=" .. (self.lates or 0) .. " corrections=" .. (self.corrections or 0) .. " guildPeers=" .. self.peerCount .. " pulls=" .. self.pulls
     .. " addressedReplies=" .. self.replies .. " welcomed=" .. self.welcomed
     .. " linkPulls=" .. self.linkPulls .. " linkReplies=" .. self.linkReplies .. " linkHints=" .. self.linkHints
 end

@@ -4,9 +4,13 @@ local WF = Warfront
 local Window = WF.MainWindow
 local K = Window.Kit
 
--- The Settings page of the main window: this client has no options menu an
--- addon could join. Opened by a right-click on the minimap button and by
--- /wf settings. Every choice applies at once and is saved.
+-- Warfront's settings. With unrealUI installed they are a Warfront category of
+-- its Game Settings window (pages Settings, Map, Alerts); on the mobile client
+-- they are rows of its touch settings window (modules/settings_mobile.lua).
+-- Without it, or if it refuses them, they are the Settings page of the main
+-- window (on mobile in the same layout). Opened by a
+-- right-click on the minimap button and by /wf settings. Every choice applies
+-- at once and is saved.
 local Panel = {}
 WF.SettingsPanel = Panel
 
@@ -66,7 +70,32 @@ local function LabelChoices()
   }
 end
 
--- Every option is declared here; its section's panel lists it.
+-- "Sync at login" exists only where the link can open.
+local function WebSyncShown()
+  local web = WF.WebSync
+  return web and web.Supported and web:Supported() or false
+end
+
+-- Turning it off goes through a warning first; turning it on applies at once.
+local function SetWebSync(value)
+  if value == false and Preference("webSync", true) then
+    if Panel.ConfirmWebSyncOff and Panel:ConfirmWebSyncOff() then return end
+  end
+  SetPreference("webSync", value)
+end
+
+-- The minimap button is a desktop option, the HUD button a mobile one.
+local function MobileShown()
+  local hud = WF.HudButton
+  return hud and hud.Supported and hud:Supported() or false
+end
+
+local function DesktopShown()
+  return not MobileShown()
+end
+
+-- Every option is declared here; its section's panel lists it. A row with
+-- `shown` appears only while it returns true.
 local ROWS = {
   {
     section = "general",
@@ -181,10 +210,29 @@ local ROWS = {
     set = function(value) SetPreference("alertUpdates", value) end,
   },
   {
+    section = "general", kind = "slider", variable = "Warfront_UIScale", label = "Interface scale",
+    tooltip = "Adjust the size of the Warfront window.",
+    default = 1, shown = DesktopShown, get = function() return Preference("interfaceScale", 1) end,
+    set = function(value) SetPreference("interfaceScale", value) end,
+    min = 0.70, max = 1.30, step = 0.05, format = Percent,
+  },
+  {
     section = "general", kind = "checkbox", variable = "Warfront_MinimapButton", label = "Minimap button",
     tooltip = "Show the Warfront button around the minimap.",
-    default = true, get = function() return Preference("minimapButton", true) end,
+    default = true, shown = DesktopShown, get = function() return Preference("minimapButton", true) end,
     set = function(value) SetPreference("minimapButton", value) end,
+  },
+  {
+    section = "general", kind = "checkbox", variable = "Warfront_HudButton", label = "HUD button",
+    tooltip = "Show the Warfront button on your screen. Hold it to move it.",
+    default = true, shown = MobileShown, get = function() return Preference("hudButton", true) end,
+    set = function(value) SetPreference("hudButton", value) end,
+  },
+  {
+    section = "general", kind = "checkbox", variable = "Warfront_WebSync", label = "Sync at login",
+    tooltip = "Sync through the Warfront page at login when the companion is unavailable.",
+    default = true, shown = WebSyncShown, get = function() return Preference("webSync", true) end,
+    set = SetWebSync,
   },
   {
     section = "map",
@@ -241,6 +289,7 @@ local function Change(row, value)
   if not ok and WF.RecordError then WF.RecordError("settings " .. row.variable, err) end
   Panel:Refresh()
 end
+Panel.Change, Panel.Language = Change, Language
 
 -- One step up or down, kept on the row's own grid (0.1 is never exact).
 function Panel.Step(row, direction)
@@ -261,8 +310,9 @@ end
 -- A line of the panel: hovering it tells what the option does.
 local function NewLine(panel, row, x, y, width)
   local line = K.GetGlobal("CreateFrame")("Button", nil, panel)
+  line.wfMobile = panel.wfMobile
   line:SetWidth(width)
-  line:SetHeight(UI.ROW)
+  line:SetHeight(panel.wfMobile and 48 or UI.ROW)
   line:SetPoint("TOPLEFT", panel, "TOPLEFT", x, -y)
   line.row = row
   line.label = K.Skin():Text(line, "GameFontHighlightSmall")
@@ -294,15 +344,16 @@ end
 local function NewStepper(panel, row, x, y, width)
   local line = NewLine(panel, row, x, y, width)
   local skin = K.Skin()
-  local more = skin:Button(line, "dark", UI.STEP, UI.BUTTON, function() Change(row, Panel.Step(row, 1)) end)
+  local step, height = line.wfMobile and 38 or UI.STEP, line.wfMobile and 38 or UI.BUTTON
+  local more = skin:Button(line, "dark", step, height, function() Change(row, Panel.Step(row, 1)) end)
   more:SetPoint("RIGHT", line, "RIGHT", 0, 0)
   local value = skin:Text(line, "GameFontHighlightSmall", "CENTER")
   value:SetWidth(UI.VALUE)
-  value:SetPoint("RIGHT", line, "RIGHT", -UI.STEP, 0)
-  local less = skin:Button(line, "dark", UI.STEP, UI.BUTTON, function() Change(row, Panel.Step(row, -1)) end)
-  less:SetPoint("RIGHT", line, "RIGHT", -UI.STEP - UI.VALUE, 0)
+  value:SetPoint("RIGHT", line, "RIGHT", -step, 0)
+  local less = skin:Button(line, "dark", step, height, function() Change(row, Panel.Step(row, -1)) end)
+  less:SetPoint("RIGHT", line, "RIGHT", -step - UI.VALUE, 0)
   line.label:SetPoint("LEFT", line, "LEFT", 0, 0)
-  WF.Text.SetFitted(line.label, WF.L(row.label), width - 2 * UI.STEP - UI.VALUE - 6)
+  WF.Text.SetFitted(line.label, WF.L(row.label), width - 2 * step - UI.VALUE - 6)
   line.less, line.more, line.value = less, more, value
   line.Paint = function()
     local current = row.get()
@@ -316,7 +367,7 @@ end
 local function NewCycle(panel, row, x, y, width)
   local line = NewLine(panel, row, x, y, width)
   local skin = K.Skin()
-  local button = skin:Button(line, "dark", UI.CYCLE, UI.BUTTON, function() Change(row, Panel.Next(row)) end)
+  local button = skin:Button(line, "dark", UI.CYCLE, line.wfMobile and 38 or UI.BUTTON, function() Change(row, Panel.Next(row)) end)
   button:SetPoint("RIGHT", line, "RIGHT", 0, 0)
   line.label:SetPoint("LEFT", line, "LEFT", 0, 0)
   WF.Text.SetFitted(line.label, WF.L(row.label), width - UI.CYCLE - 6)
@@ -338,28 +389,34 @@ local function SectionRows(section, first)
   local rows = {}
   for pass = 1, 2 do
     for _, row in ipairs(ROWS) do
-      if row.section == section and (row.kind == first) == (pass == 1) then rows[#rows + 1] = row end
+      if row.section == section and (row.kind == first) == (pass == 1)
+          and (not row.shown or row.shown()) then
+        rows[#rows + 1] = row
+      end
     end
   end
   return rows
 end
 
--- A panel with its rows in two columns, the left one filled first. Returns
--- the height it takes.
-function Panel:AddSection(title, rows, y)
+-- A panel with its rows in two columns (one when it is narrow), the left one
+-- filled first. Returns the height it takes and the panel.
+function Panel:AddSection(title, rows, y, panelWidth)
   local skin = K.Skin()
-  local lines = math.ceil(#rows / 2)
-  local height = skin.HEADER + 14 + lines * UI.ROW
-  local panel = K.NewPanel(self.page, title, 0, -y, K.CONTENT_WIDTH, height)
-  local width = math.floor((K.CONTENT_WIDTH - 4 * UI.PAD) / 2)
+  panelWidth = panelWidth or K.CONTENT_WIDTH
+  local columns = panelWidth >= K.CONTENT_WIDTH and 2 or 1
+  local lines = math.ceil(#rows / columns)
+  local rowHeight = self.page.frame and self.page.frame.wfMobile and 48 or UI.ROW
+  local height = skin.HEADER + 14 + lines * rowHeight
+  local panel = K.NewPanel(self.page, title, 0, -y, panelWidth, height)
+  local width = math.floor((panelWidth - 2 * UI.PAD * columns) / columns)
   for index, row in ipairs(rows) do
     local column = index > lines and 1 or 0
     local line = index - column * lines
     local control = NEW[row.kind](panel, row, UI.PAD + column * (width + 2 * UI.PAD),
-      skin.HEADER + 8 + (line - 1) * UI.ROW, width)
-    self.controls[row.variable] = control
+      skin.HEADER + 8 + (line - 1) * rowHeight, width)
+    self.controls[(self.tag or "") .. row.variable] = control
   end
-  return height
+  return height, panel
 end
 
 -- All alerts and their sound first, then each kind.
@@ -372,18 +429,255 @@ local function AlertRows()
   return rows
 end
 
+-- The warning shown before "Sync at login" is turned off -------------------
+
+local WEB_SYNC_OFF = {
+  title = "Turn off sync at login?",
+  body = "The Warfront page will no longer open at login. It still opens at logout to upload new progress. For automatic sync, download the Android companion.",
+  -- Windows: the desktop companion replaces the page.
+  desktopBody = "The Warfront page will no longer open at login. It still opens at logout to upload new progress. For automatic sync, download the Windows companion.",
+  off = "Turn off",
+  keep = "Keep it on",
+  -- This client has no GetStringHeight: the height fits the longest catalog
+  -- (a few lines) above the buttons.
+  WIDTH = 380,
+  HEIGHT = 200,
+}
+Panel.WEB_SYNC_OFF = WEB_SYNC_OFF
+
+local function BuildWebSyncOff()
+  local skin, text = K.Skin(), WEB_SYNC_OFF
+  local parent = K.GetGlobal("UIParent")
+  local panel = skin:Panel(parent, text.title, text.WIDTH, text.HEIGHT)
+  -- Above unrealUI's Game Settings window, which sits over every dialog strata
+  -- on Android (MuMu, 2026-12-16).
+  panel:SetFrameStrata("TOOLTIP")
+  panel:SetPoint("CENTER", parent, "CENTER", 0, 0)
+  panel:EnableMouse(true)
+  panel:Hide()
+  local body = skin:Text(panel, "GameFontHighlight", "LEFT")
+  body:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -(skin.HEADER + 14))
+  body:SetWidth(text.WIDTH - 32)
+  body:SetText(WF.L(text.body))
+  panel.body = body
+  local function Close(turnOff)
+    panel:Hide()
+    if turnOff then SetPreference("webSync", false) end
+    Panel:Refresh()
+  end
+  local off = skin:Button(panel, "red", 150, 24, function() Close(true) end)
+  off:SetPoint("BOTTOMRIGHT", panel, "BOTTOM", -6, 12)
+  skin:SetButton(off, text.off)
+  local keep = skin:Button(panel, "dark", 150, 24, function() Close(false) end)
+  keep:SetPoint("BOTTOMLEFT", panel, "BOTTOM", 6, 12)
+  skin:SetButton(keep, text.keep)
+  local close = skin:CloseButton(panel, 22, function() Close(false) end)
+  close:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -2, -1)
+  panel.off, panel.keep = off, keep
+  return panel
+end
+
+-- The scale of the page the option sits on, relative to UIParent: unrealUI's
+-- window is drawn larger than UIParent on Android.
+local function PageScale()
+  local page = Panel.page and Panel.page.frame
+  local parent = K.GetGlobal("UIParent")
+  if not page or not parent then return 1 end
+  local okPage, pageScale = pcall(page.GetEffectiveScale, page)
+  local okParent, parentScale = pcall(parent.GetEffectiveScale, parent)
+  pageScale, parentScale = okPage and tonumber(pageScale), okParent and tonumber(parentScale)
+  if not pageScale or not parentScale or parentScale <= 0 then return 1 end
+  return math.max(0.5, math.min(3, pageScale / parentScale))
+end
+
+-- One chat line: what the paste brought, the empty parts left out.
+local SUMMARY = {
+  { "territories", "Territories: %d" }, { "garrisons", "Garrisons: %d" },
+  { "players", "Ranked players: %d" }, { "achievements", "Achievements: %d" },
+}
+
+local function AnnounceImport()
+  local count, parts = WF.Import and WF.Import.summary or {}, {}
+  for _, row in ipairs(SUMMARY) do
+    local value = count[row[1]] or 0
+    if value > 0 then parts[#parts + 1] = string.format(WF.L(row[2]), value) end
+  end
+  if #parts == 0 then WF.Print("Cloud data imported.") return end
+  WF.Print(string.format(WF.L("Cloud data imported: %s."), table.concat(parts, ", ")))
+end
+
+local function BuildCloudPaste()
+  local skin, parent = K.Skin(), K.GetGlobal("UIParent")
+  -- Wider on mobile: its larger letters cut the button's label.
+  local mobile = WF.Compat.IsMobile()
+  local width, buttonWidth = mobile and 460 or 380, mobile and 320 or 150
+  local inner = width - 32
+  local panel = skin:Panel(parent, "Paste cloud data", width, 190)
+  panel:SetFrameStrata("TOOLTIP")
+  panel:SetPoint("CENTER", parent, "CENTER", 0, 0)
+  panel:EnableMouse(true)
+  panel:Hide()
+
+  local hint = skin:Text(panel, "GameFontHighlight", "LEFT")
+  hint:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -(skin.HEADER + 10))
+  local steps = mobile
+    and WF.L("1. On the Warfront page, tap Copy cloud data.\n2. Tap the box below and paste.\n3. Tap Import cloud data.")
+    or WF.L("1. On the Warfront page, click Copy cloud data.\n2. Click the box below and press Ctrl+V.\n3. Click Import cloud data.")
+  local stepsHeight = WF.Text.SetWrapped(hint, steps, inner)
+  local boxTop = skin.HEADER + 18 + stepsHeight
+  panel:SetHeight(boxTop + 108)
+
+  -- The client neither clips nor hides an EditBox's text, and a paste is one
+  -- very long line (compat widgets.editbox_text_not_clipped): the box is
+  -- emptied as soon as it is filled, and the field shows a cut copy.
+  local holder = K.GetGlobal("CreateFrame")("Frame", nil, panel)
+  holder:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -boxTop)
+  holder:SetWidth(inner)
+  holder:SetHeight(26)
+  holder:EnableMouse(true)
+  skin:RowBackground(holder, 26)
+  local shown = skin:Text(holder, "GameFontHighlightSmall", "LEFT")
+  shown:SetPoint("LEFT", holder, "LEFT", 8, 0)
+
+  local box = K.GetGlobal("CreateFrame")("EditBox", nil, holder)
+  box:SetPoint("LEFT", holder, "LEFT", 8, 0)
+  box:SetWidth(inner - 16)
+  box:SetHeight(WF.Text.LineHeight("GameFontHighlightSmall") + 2)
+  box:SetFontObject(K.GetGlobal("GameFontHighlightSmall"))
+  box:SetAutoFocus(false)
+  box:EnableMouse(true)
+  if box.SetMaxLetters then box:SetMaxLetters(0) end
+  if box.SetMaxBytes then box:SetMaxBytes(WF.WebSync.MAX_PASTE + 1) end
+  panel.box, panel.shown = box, shown
+
+  local status = skin:Text(panel, "GameFontHighlightSmall", "CENTER")
+  status:SetPoint("TOP", holder, "BOTTOM", 0, -6)
+  status:SetWidth(inner)
+  panel.status = status
+  local function Say(message) WF.Text.SetWrapped(status, message ~= "" and WF.L(message) or "", inner) end
+  panel.Say = Say
+
+  local apply
+  -- Grey and off while the field is empty, red once it holds a paste.
+  local function Refresh()
+    local text = panel.pasted
+    if text then
+      WF.Text.SetFitted(shown, string.sub(text, 1, 80), inner - 16, true)
+    else
+      local hintText = mobile and "Tap here, then paste." or "Click here, then press Ctrl+V."
+      WF.Text.SetFitted(shown, WF.L(hintText), inner - 16, true)
+    end
+    apply.style = text and "red" or "dark"
+    skin:SetButton(apply, "Import cloud data", text ~= nil)
+  end
+  panel.Refresh = Refresh
+
+  local function Done(ok, reason)
+    panel.busy = nil
+    if ok then
+      AnnounceImport()
+      panel:Hide()
+      return
+    end
+    local message = "Could not import. Copy fresh cloud data and try again."
+    if reason == "scope" or reason == "other character" then
+      message = "Copy cloud data for this character and world."
+    elseif reason == "older" then
+      message = "You already have newer cloud data."
+    end
+    Say(message)
+  end
+  local function Apply()
+    if panel.busy or not panel.pasted then return end
+    panel.busy = true
+    Say("Importing cloud data…")
+    local queued, reason = WF.WebSync:ImportPaste(panel.pasted, Done)
+    if not queued then Done(false, reason) end
+  end
+  apply = skin:Button(panel, "dark", buttonWidth, 26, Apply)
+  apply:SetPoint("BOTTOM", panel, "BOTTOM", 0, 10)
+  panel.apply = apply
+  holder:SetScript("OnMouseDown", function() box:SetFocus() end)
+  box:SetScript("OnTextChanged", function(edit)
+    local text = edit:GetText() or ""
+    if text == "" then return end
+    panel.pasted = text
+    edit:SetText("")
+    edit:ClearFocus()
+    Refresh()
+    if not panel.busy then Say("Text pasted.") end
+  end)
+  local close = skin:CloseButton(panel, 22, function() panel:Hide() end)
+  close:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -2, -1)
+  panel:SetScript("OnHide", function()
+    panel.pasted = nil
+    box:ClearFocus()
+    box:SetText("")
+    Refresh()
+  end)
+  box:SetScript("OnEnterPressed", Apply)
+  box:SetScript("OnEscapePressed", function(edit) edit:ClearFocus() end)
+  Refresh()
+  return panel
+end
+
+function Panel:OpenCloudPaste()
+  if not WF.WebSync or not WF.WebSync.ImportPaste then return false end
+  if not self.cloudPaste then self.cloudPaste = BuildCloudPaste() end
+  local panel = self.cloudPaste
+  if not panel.busy then
+    panel.Refresh()
+    panel.Say(panel.pasted and "Text pasted." or "")
+  end
+  panel.title:SetText(WF.L("Paste cloud data"))
+  panel:SetScale(PageScale())
+  panel:Show()
+  return true
+end
+
+-- The warning's text for this client: the mobile companion on Android, the
+-- Windows companion elsewhere.
+function Panel.WebSyncOffBody()
+  local web = WF.WebSync
+  local android = web and web.OnAndroid and web.OnAndroid()
+  return (android or not web) and WEB_SYNC_OFF.body or WEB_SYNC_OFF.desktopBody
+end
+
+-- Shows the warning; false when it cannot be shown (the choice then applies).
+function Panel:ConfirmWebSyncOff()
+  if not self.webSyncOff then
+    local ok, panel = pcall(BuildWebSyncOff)
+    if not ok or not panel then
+      if WF.RecordError then WF.RecordError("settings web sync warning", ok and "unavailable" or panel) end
+      return false
+    end
+    self.webSyncOff = panel
+  end
+  self.webSyncOff.body:SetText(WF.L(Panel.WebSyncOffBody()))
+  self.webSyncOff:SetScale(PageScale())
+  self.webSyncOff:Show()
+  return true
+end
+
 function Panel:Refresh()
   for _, control in pairs(self.controls or {}) do control.Paint() end
-  if self.reload then
-    local changed = self.language ~= Language()
-    K.Show(self.reload, changed)
-  end
+  -- unrealUI's touch window lists the same rows (modules/settings_mobile.lua).
+  if self.redraw then self.redraw() end
+  local changed = self.language ~= Language()
+  if self.reload then K.Show(self.reload, changed) end
+  if self.hostReload then K.Show(self.hostReload, changed) end
 end
 
 local Page = {}
 
 function Page:Build()
-  Panel.page, Panel.controls, Panel.language = self, {}, Language()
+  Panel.page, Panel.tag, Panel.controls = self, nil, Panel.controls or {}
+  Panel.language = Panel.language or Language()
+  -- The mobile client lists the rows as unrealUI's touch window does.
+  if Window.host and Panel.Mobile then
+    Panel.Mobile.BuildPage(self)
+    return
+  end
   local y = Panel:AddSection("Settings", SectionRows("general", "dropdown"), 0) + K.GAP
   y = y + Panel:AddSection("Map", SectionRows("map", "slider"), y) + K.GAP
   y = y + Panel:AddSection("Alerts", AlertRows(), y) + K.GAP
@@ -400,8 +694,110 @@ end
 
 Window:AddTab("settings", "Settings", Page, nil, true)
 
+-- unrealUI's Game Settings window ---------------------------------------------
+
+-- The same rows as pages of a Warfront group there, one column wide. Absent or
+-- refused, Warfront keeps the page above.
+local Host = {
+  GROUP = "warfront",
+  ICON = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon",
+  WIDTH = 460,
+  TRIES = 10,
+  WAIT = 2,
+  PAGES = {
+    { id = "warfront_general", title = "Settings", section = "general", first = "dropdown" },
+    { id = "warfront_map", title = "Map", section = "map", first = "slider" },
+    { id = "warfront_alerts", title = "Alerts", section = "alerts" },
+  },
+  registered = {},
+  tries = 0,
+}
+
+local function SettingsHost()
+  local compat = WF.Compat
+  return compat and compat.SettingsHost and compat.SettingsHost() or nil
+end
+
+-- The rows of one page (Host.PAGES).
+function Panel.RowsFor(spec)
+  return spec.section == "alerts" and AlertRows() or SectionRows(spec.section, spec.first)
+end
+Panel.PAGES = Host.PAGES
+
+local function BuildHostPage(spec)
+  return function(parent)
+    local ui = SettingsHost()
+    local width = ui and tonumber(ui.SETTINGS_PAGE_WIDTH) or Host.WIDTH
+    Panel.page, Panel.tag, Panel.controls = { frame = parent }, "host:", Panel.controls or {}
+    Panel.language = Panel.language or Language()
+    local rows = Panel.RowsFor(spec)
+    local y, panel = Panel:AddSection(spec.title, rows, 0, width)
+    local widgets = { panel }
+    if spec.section == "general" then
+      -- A new language reaches the texts already on screen after a reload.
+      local button = K.Skin():Button(parent, "red", 130, 24, function() K.GetGlobal("ReloadUI")() end)
+      K.Skin():SetButton(button, "Reload interface", true)
+      K.Place(button, parent, 0, -(y + K.GAP))
+      Panel.hostReload = button
+      widgets[#widgets + 1] = button
+    end
+    return widgets, function() Panel:Refresh() end
+  end
+end
+
+-- True once the group and its pages are in unrealUI's window. A step that
+-- failed is tried again later; one that went through is never repeated.
+function Host:Register()
+  local ui = SettingsHost()
+  if not ui then return false end
+  if not self.grouped then
+    -- unrealUI lists a group registered as "warfront" as a category of its own,
+    -- headed by this icon, like Unreal Quest and Unreal Map.
+    local ok, group = pcall(ui.RegisterSettingsGroup, self.GROUP, "Warfront",
+      { defaultPage = self.PAGES[1].id, icon = self.ICON })
+    if not ok or not group then return false end
+    self.grouped = true
+  end
+  for index, spec in ipairs(self.PAGES) do
+    if not self.registered[spec.id] then
+      local after = index == 1 and self.GROUP or self.PAGES[index - 1].id
+      local ok, entry = pcall(ui.RegisterSettingsTab, spec.id, WF.L(spec.title),
+        BuildHostPage(spec), { parent = self.GROUP, after = after })
+      if not ok or not entry then return false end
+      self.registered[spec.id] = true
+    end
+  end
+  return true
+end
+
+-- Tries now, then every few seconds a limited number of times: unrealUI may
+-- not be ready yet. Without it the tries just run out.
+function Host:Start()
+  if self.done then return end
+  self.done = self:Register()
+  self.tries = self.tries + 1
+  if self.done or self.tries >= self.TRIES then return end
+  local compat = WF.Compat
+  local timer = compat and compat.Global and compat.Global("C_Timer")
+  if timer and timer.After then timer.After(self.WAIT, function() Host:Start() end) end
+end
+
+-- Opens the Warfront page of unrealUI's window. False when it is not there.
+function Panel:OpenInHost()
+  if not Host.done then Host.done = Host:Register() end
+  local ui = Host.done and SettingsHost()
+  if not ui then return false end
+  local ok, opened = pcall(ui.OpenSettingsPage, Host.PAGES[1].id)
+  return ok and opened and true or false
+end
+
+if WF.RegisterEvent then
+  WF.RegisterEvent("PLAYER_LOGIN", function() Host:Start() end)
+end
+
 -- Shows the page, or goes back to the tab shown before it.
 function Panel:Open()
+  if self:OpenInHost() then return true end
   local frame = Window:Build()
   if not frame then return false end
   if not frame:IsShown() then

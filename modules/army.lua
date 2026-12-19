@@ -235,7 +235,8 @@ function Army:PlanCampaignRefund(owner, op, counts)
     error("campaign refund: army storage unavailable", 0)
   end
   local reserve = self:Reserve(owner)
-  if not reserve or tonumber(op) ~= reserve.aop then return nil end
+  -- Only the device that launched an attack gets its units back (UW-0011).
+  if not reserve or tonumber(op) ~= (reserve.alocal or reserve.aop) then return nil end
   local copy = {}
   for key, value in pairs(reserve) do copy[key] = value end
   copy.overflow, copy.uncredited = {}, {}

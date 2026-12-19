@@ -156,7 +156,8 @@ end
 function Scoreboard:Ranks()
   if self.simulated then return self.simulated end
   local import = WF.Import
-  local data = import and import.status == "OK" and import.data
+  -- Pasted data counts too: status only tells the companion's import.
+  local data = import and import.data
   -- Decision 0110: the newest verified Worker-signed copy, from the import or
   -- from a guild or group member; display only.
   local boards = WF.Boards

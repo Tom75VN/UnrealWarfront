@@ -75,7 +75,7 @@ function Welcome:Build()
   local T, width = self.TEXT, self.WIDTH - 2 * self.LEFT
   local frame = skin:Panel(parent, T.title, self.WIDTH, 200)
   frame:SetPoint("CENTER", parent, "CENTER", 0, 60)
-  frame:SetFrameStrata("DIALOG")
+  frame:SetFrameStrata(WF.Compat.IsMobile() and "DIALOG" or "TOOLTIP")
   frame:SetToplevel(true)
   frame:EnableMouse(true)
   frame:SetClampedToScreen(true)

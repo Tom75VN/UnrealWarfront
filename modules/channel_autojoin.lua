@@ -28,6 +28,13 @@ local function HasChannels()
 end
 
 function AutoJoin:Tick(now)
+  -- A clock still at zero while loading: the delays start with the clock.
+  if self.loadedAt <= 0 then
+    if now > 0 then
+      self.loadedAt, self.nextAt, self.checkAt = now, now + self.START_DELAY, now + self.START_DELAY
+    end
+    return
+  end
   if now < self.checkAt or now < self.nextAt or self.attempts >= self.MAX_PER_SESSION then return end
   self.checkAt = now + self.CHECK_GAP
   local storage, p2p = WF.Storage, WF.P2PTest

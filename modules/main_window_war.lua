@@ -24,7 +24,6 @@ local SetText = Kit.SetText
 local Show = Kit.Show
 local NewPanel = Kit.NewPanel
 local NewFrame = Kit.NewFrame
-local Scroll = Kit.Scroll
 local NewList = Kit.NewList
 local FillList = Kit.FillList
 local NewButton = Kit.NewButton
@@ -98,6 +97,8 @@ end
 function Garrison:Build()
   ArmyTab.Backdrop(self)
   local panel = NewPanel(self, "Garrison", 0, 0, CONTENT_WIDTH, 64)
+  local mobile = panel.wfMobile
+  local header = panel
   self.icon = Skin():Icon(panel, nil, 40, 40)
   Place(self.icon, panel, 8, -22)
   SetText(NewText(panel, "GameFontDisableSmall", 56, -24, 60), "Held by")
@@ -108,8 +109,17 @@ function Garrison:Build()
   self.columns = {}
   local index = 1
   while index <= 3 do
-    SetText(NewText(panel, "GameFontDisableSmall", columns[index][2], -24, 140), columns[index][1])
+    local label = NewText(panel, "GameFontDisableSmall", columns[index][2], -24, 140)
+    SetText(label, columns[index][1])
     self.columns[index] = NewText(panel, "GameFontHighlight", columns[index][2], -41, 140)
+    if mobile then
+      local value, x, share = self.columns[index], columns[index][2], index / 3
+      mobile.OnWidth(panel, function(width)
+        local left = x + (width - CONTENT_WIDTH) * share
+        Place(label, header, left, -24)
+        Place(value, header, left, -41)
+      end)
+    end
     index = index + 1
   end
   self.header = panel
@@ -135,6 +145,16 @@ function Garrison:Build()
   Place(self.yes, notice, 470, -2)
   self.no = NewButton(notice, "dark", 56, 22, "No", Window.CancelPledge)
   Place(self.no, notice, 530, -2)
+  if Window.host then
+    self.yes:SetHitRectInsets(0,0,-7,-7)
+    self.no:SetHitRectInsets(0,0,-7,-7)
+    mobile.OnWidth(self.frame, function(width)
+      notice:SetWidth(width)
+      Place(self.yes, notice, width - 138, -2)
+      Place(self.no, notice, width - 78, -2)
+      Kit.SetRoom(self.noticeText, width - 178)
+    end)
+  end
   self.notice = notice
 
   panel = NewPanel(self, "Current Situation", 0, -94, CONTENT_WIDTH, 118)
@@ -149,6 +169,13 @@ function Garrison:Build()
     Place(strip.icon, strip, 14, -2)
     strip.text = NewText(strip, "GameFontHighlight", 40, -4, 330)
     strip.right = NewText(strip, "GameFontHighlight", 380, -4, 200, "RIGHT")
+    if mobile then
+      mobile.OnWidth(panel, function(width)
+        strip:SetWidth(width - 12)
+        Kit.SetRoom(strip.text, width - 278)
+        Place(strip.right, strip, width - 228, -4)
+      end)
+    end
     self.strips[index] = strip
     index = index + 1
   end
@@ -157,6 +184,12 @@ function Garrison:Build()
   Place(lock, panel, 12, -95)
   self.reinforce = NewText(panel, "GameFontHighlight", 34, -97, 180)
   self.reinforceWhy = NewText(panel, "GameFontHighlightSmall", 200, -98, 390)
+  if mobile then
+    mobile.OnWidth(panel, function(width)
+      Kit.SetRoom(self.calm, width - 30)
+      Kit.SetRoom(self.reinforceWhy, width - 218)
+    end)
+  end
 
   -- Cells 66 px high (2026-11-16, user: the tab fills its full height; 54,
   -- then 46 before), their contents in a 54 px box centred in the cell.
@@ -183,10 +216,25 @@ function Garrison:Build()
     row.have:SetPoint("BOTTOMRIGHT", badge, "BOTTOMRIGHT", -1, 2)
     row.name = NewText(box, "GameFontHighlight", 58, -9, cellWidth - 62)
     row.count = NewText(box, "GameFontHighlight", 58, -31, cellWidth - 136)
-    row.one = NewButton(box, "dark", 36, 20, "+1")
-    Place(row.one, box, cellWidth - 78, -28)
-    row.five = NewButton(box, "dark", 36, 20, "+5")
-    Place(row.five, box, cellWidth - 40, -28)
+    local h = Window.host and 36 or 20
+    row.one = NewButton(box, "dark", 36, h, "+1")
+    Place(row.one, box, cellWidth - 78, h / 2 - 38)
+    row.five = NewButton(box, "dark", 36, h, "+5")
+    Place(row.five, box, cellWidth - 40, h / 2 - 38)
+    if mobile then
+      local column = index - 1
+      local unitsPanel = panel
+      mobile.OnWidth(unitsPanel, function(width)
+        local room = (width - 24) / 3
+        Place(row, unitsPanel, 6 + column * (room + 6), -24)
+        row:SetWidth(room)
+        box:SetWidth(room)
+        Kit.SetRoom(row.name, room - 62)
+        Kit.SetRoom(row.count, room - 136)
+        Place(row.one, box, room - 78, h / 2 - 38)
+        Place(row.five, box, room - 40, h / 2 - 38)
+      end)
+    end
     self.units[index] = row
     index = index + 1
   end
@@ -219,10 +267,22 @@ function Garrison:Build()
     cell.ghost:SetAlpha(0.45)
     cell.ghost:SetHeight(cell.bar.fill:GetHeight())
     cell.ghost:Hide()
-    cell.small = NewButton(cell, "dark", 52, 20, "+" .. kindsChest[index][2])
-    Place(cell.small, cell, 190, -5)
-    cell.large = NewButton(cell, "dark", 52, 20, "+" .. kindsChest[index][3])
-    Place(cell.large, cell, 244, -5)
+    local h = Window.host and 36 or 20
+    cell.small = NewButton(cell, "dark", 52, h, "+" .. kindsChest[index][2])
+    Place(cell.small, cell, 190, h / 2 - 15)
+    cell.large = NewButton(cell, "dark", 52, h, "+" .. kindsChest[index][3])
+    Place(cell.large, cell, 244, h / 2 - 15)
+    if mobile then
+      local column = index - 1
+      local chestPanel = panel
+      mobile.OnWidth(chestPanel, function(panelWidth)
+        local room = (panelWidth - 12) / 2
+        Place(cell, chestPanel, 6 + column * room, -25)
+        cell:SetWidth(room)
+        Place(cell.small, cell, room - 108, h / 2 - 15)
+        Place(cell.large, cell, room - 54, h / 2 - 15)
+      end)
+    end
     cell.kind, cell.smallCount, cell.largeCount = kindsChest[index][1], kindsChest[index][2], kindsChest[index][3]
     self.chest[index] = cell
     index = index + 1
@@ -230,8 +290,14 @@ function Garrison:Build()
   -- 4 px higher since the sub-tabs moved down (2026-11-16): the panel is 6 px shorter.
   self.nextLevel = NewText(panel, "GameFontHighlightSmall", 12, -60, CONTENT_WIDTH - 24)
   local pouch = Skin():Icon(panel, "icon.pouch", 20, 20)
-  Place(pouch, panel, 10, -82)
-  self.effort = NewText(panel, "GameFontHighlightSmall", 36, -84, CONTENT_WIDTH - 50)
+  Place(pouch, panel, 10, Window.host and -72 or -82)
+  self.effort = NewText(panel, "GameFontHighlightSmall", 36, Window.host and -74 or -84, CONTENT_WIDTH - 50)
+  if mobile then
+    mobile.OnWidth(panel, function(room)
+      Kit.SetRoom(self.nextLevel, room - 24)
+      Kit.SetRoom(self.effort, room - 50)
+    end)
+  end
 end
 
 function Garrison:Update(now)
@@ -436,130 +502,442 @@ local function Progress(r, now)
   return (now - r.depart) / r.dur
 end
 
+local AttackHeader = {}
+
+function AttackHeader.Build(builder, inset, gap, OnWidth)
+  local atlas = WF.UIAtlas
+  local page, unit = #atlas.pages + 1, atlas.page / 128
+  atlas.pages[page] = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Atlas\\WFAttackHeader"
+  atlas.pieces["attack.origin"] = { p = page, x = 4 * unit, y = 4 * unit, w = 64 * unit, h = 40 * unit,
+    insets = { 12 * unit, 12 * unit, 0, 0 } }
+  atlas.pieces["attack.target"] = { p = page, x = 4 * unit, y = 48 * unit, w = 64 * unit, h = 40 * unit,
+    insets = { 12 * unit, 12 * unit, 0, 0 } }
+  atlas.pieces["attack.info"] = { p = page, x = 4 * unit, y = 92 * unit, w = 24 * unit, h = 24 * unit }
+
+  local height, capacityWidth = 38, 184
+  local capacity = NewFrame(builder, capacityWidth, height)
+  Place(capacity, builder, inset, -27)
+  local swords = Skin():Icon(capacity, "icon.swords", 24, 24)
+  Place(swords, capacity, 6, -7)
+  local label = NewText(capacity, "GameFontHighlight", 36, -3, 104)
+  Window.Mobile.Size(label, 12)
+  SetText(label, "Assault Capacity")
+  local count = NewText(capacity, "GameFontHighlight", 140, -3, 39, "RIGHT")
+  Window.Mobile.Size(count, 12)
+  local bar = Skin():Bar(capacity, 143, 9, "gold")
+  Place(bar, capacity, 36, -23)
+
+  local cardLeft = inset + capacityWidth + gap
+  local function Card(offset, art, icon, prompt, selected, copy, red, green, blue)
+    local card = NewFrame(builder, (CONTENT_WIDTH - cardLeft - gap - inset) / 2, height)
+    Skin():Slice3(card, art, height, "BACKGROUND")
+    card.icon = Skin():Icon(card, icon, 20, 20)
+    Place(card.icon, card, 9, -6)
+    card.idleIcon, card.prompt, card.selected = icon, prompt, selected
+    card.hint, card.hintMore = string.match(WF.L(copy), "^(.-)\n(.*)$")
+    card.title = NewText(card, "GameFontHighlight", 37, -1)
+    Window.Mobile.Size(card.title, 11)
+    card.title:SetTextColor(red, green, blue)
+    card.line = NewText(card, "GameFontHighlightSmall", 37, -15)
+    card.more = NewText(card, "GameFontHighlightSmall", 37, -25)
+    for _, line in ipairs({ card.line, card.more }) do
+      Window.Mobile.Size(line, 9)
+      line:SetHeight(10)
+      line:SetTextColor(0.82, 0.84, 0.85)
+    end
+    OnWidth(builder, function(width)
+      local room = (width - cardLeft - gap - inset) / 2
+      Place(card, builder, cardLeft + offset * (room + gap), -27)
+      card:SetWidth(room)
+      Kit.SetRoom(card.title, room - 44)
+      Kit.SetRoom(card.line, room - 44)
+      Kit.SetRoom(card.more, room - 44)
+    end)
+    return card
+  end
+
+  return {
+    count = count,
+    bar = bar,
+    origin = Card(0, "attack.origin", "icon.warning", "Choose starting point", "Starting point",
+      "Leave from inside your capital, a friendly\nOutpost, or a Settlement.", 1, 0.86, 0.34),
+    target = Card(1, "attack.target", "attack.info", "Select a target below", "Your target",
+      "Pick an enemy target in Enemy Targets.\nSee Settlement Sieges for siege status.", 0.84, 0.94, 1),
+  }
+end
+
+function AttackHeader.Place(card, area, owner)
+  SetText(card.title, area and card.selected or card.prompt)
+  SetText(card.line, area and AreaName(area) or card.hint, true)
+  SetText(card.more, not area and card.hintMore or "", true)
+  if area then Window.SetPoiIcon(card.icon, area, owner)
+  elseif card.area then Skin():Apply(card.icon, card.idleIcon) end
+  card.area = area
+end
+
+local function SetSendButton(page, enabled)
+  local send = page.send
+  if send.enabled ~= enabled then
+    for _, part in ipairs({ "L", "M", "R" }) do
+      Show(send.face[part], enabled)
+      Show(page.sendDisabled[part], not enabled)
+    end
+    local tone = enabled and 1 or 0.55
+    page.sendIcon:SetVertexColor(tone, tone, tone)
+  end
+  Skin():SetButton(send, "Send", enabled)
+end
+
+function War:BuildActions(builder, inset, top, height, OnWidth)
+  local atlas = WF.UIAtlas
+  local page, unit = #atlas.pages + 1, atlas.page / 128
+  atlas.pages[page] = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Atlas\\WFAttackControls"
+  atlas.pieces["attack.send.disabled"] = { p = page, x = 4 * unit, y = 2 * unit, w = 64 * unit, h = 34 * unit,
+    insets = { 12 * unit, 12 * unit, 0, 0 } }
+  atlas.pieces["attack.travel"] = { p = page, x = 4 * unit, y = 38 * unit, w = 24 * unit, h = 24 * unit }
+  atlas.pieces["attack.reticle"] = { p = page, x = 32 * unit, y = 38 * unit, w = 24 * unit, h = 24 * unit }
+  atlas.pieces["attack.send"] = { p = page, x = 60 * unit, y = 38 * unit, w = 24 * unit, h = 24 * unit }
+
+  local actions = NewFrame(builder, CONTENT_WIDTH - 2 * inset, height)
+  Place(actions, builder, inset, -top)
+  self.actions = actions
+  local summary = NewFrame(actions, 230, height)
+  local targetCard = NewFrame(actions, 350, height)
+  Place(summary, actions, 0, 0)
+  Skin():RowBackground(summary, height)
+  Skin():RowBackground(targetCard, height)
+
+  local lineTop = (14 - height) / 2
+  local armyIcon = Skin():Icon(summary, "icon.unitsize", 14, 12)
+  Place(armyIcon, summary, 8, (12 - height) / 2)
+  self.size = NewText(summary, "GameFontHighlightSmall", 30, lineTop)
+  Window.Mobile.Size(self.size, 11)
+  local divider = Skin():Icon(summary, "divider.v", 1, 16)
+  local travelIcon = Skin():Icon(summary, "attack.travel", 14, 14)
+  self.travel = NewText(summary, "GameFontHighlightSmall", 0, lineTop)
+  Window.Mobile.Size(self.travel, 11)
+
+  local targetIcon = Skin():Icon(targetCard, "attack.reticle", 14, 14)
+  Place(targetIcon, targetCard, 8, lineTop)
+  self.actionTarget = NewText(targetCard, "GameFontHighlightSmall", 27, lineTop)
+  Window.Mobile.Size(self.actionTarget, 11)
+  self.reason = NewText(targetCard, "GameFontHighlightSmall", 27, (26 - height) / 2 - 14)
+  Window.Mobile.Size(self.reason, 9)
+  self.reason:SetHeight(11)
+
+  local sendWidth = 90
+  self.send = NewButton(targetCard, "red", sendWidth, height, "Send", Window.AskLaunch)
+  self.send.labelInset = 22
+  self.send.label:ClearAllPoints()
+  self.send.label:SetPoint("CENTER", self.send, "CENTER", 9, 0)
+  self.sendDisabled = Skin():Slice3(self.send, "attack.send.disabled", height, "BORDER")
+  self.sendIcon = Skin():Icon(self.send, "attack.send", 15, 15)
+  Place(self.sendIcon, self.send, 16, (15 - height) / 2)
+  SetSendButton(self, false)
+
+  OnWidth(builder, function(width)
+    local room = width - 2 * inset
+    local summaryWidth = math.floor(room * 0.4)
+    local split = math.floor(summaryWidth / 2)
+    local targetWidth = room - summaryWidth - 4
+    actions:SetWidth(room)
+    summary:SetWidth(summaryWidth)
+    Place(divider, summary, split, (16 - height) / 2)
+    Place(travelIcon, summary, split + 12, lineTop)
+    Place(self.travel, summary, split + 34, lineTop)
+    Kit.SetRoom(self.size, split - 37)
+    Kit.SetRoom(self.travel, summaryWidth - split - 42)
+    Place(targetCard, actions, summaryWidth + 4, 0)
+    targetCard:SetWidth(targetWidth)
+    Kit.SetRoom(self.actionTarget, targetWidth - sendWidth - 35)
+    Kit.SetRoom(self.reason, targetWidth - sendWidth - 35)
+    Place(self.send, targetCard, targetWidth - sendWidth, 0)
+  end)
+end
+
+local SiegeRow = {}
+
+function SiegeRow.RegisterArt()
+  local atlas = WF.UIAtlas
+  local page, unit = #atlas.pages + 1, atlas.page / 128
+  atlas.pages[page] = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Atlas\\WFSiegeBadges"
+  atlas.pieces["siege.badge"] = { p = page, x = 4 * unit, y = 4 * unit, w = 64 * unit, h = 24 * unit,
+    insets = { 12 * unit, 12 * unit, 0, 0 } }
+  atlas.pieces["siege.active"] = { p = page, x = 4 * unit, y = 32 * unit, w = 64 * unit, h = 24 * unit,
+    insets = { 12 * unit, 12 * unit, 0, 0 } }
+  atlas.pieces["siege.tower"] = { p = page, x = 4 * unit, y = 60 * unit, w = 24 * unit, h = 24 * unit }
+end
+
+function SiegeRow.Build(row, OnWidth)
+  local height = row:GetHeight()
+  local nameTop = (28 - height) / 2
+  local badgeHeight, gap = 20, 12
+  row.icon = Skin():Icon(row, nil, 28, 28)
+  Place(row.icon, row, 12, nameTop)
+  row.name = NewText(row, "GameFontHighlight", 50, nameTop)
+  row.badge = Skin():Icon(row, nil, 10, 12)
+  Place(row.badge, row, 51, nameTop - 15)
+  row.owner = NewText(row, "GameFontHighlightSmall", 66, nameTop - 14)
+  local divider = Skin():Icon(row, "divider.v", 1, height - 12)
+
+  local function Badge(icon)
+    local badge = NewFrame(row, 125, badgeHeight)
+    badge.face = Skin():Slice3(badge, "siege.badge", badgeHeight, "BACKGROUND")
+    local mark = Skin():Icon(badge, icon, 13, 13)
+    Place(mark, badge, 8, (13 - badgeHeight) / 2)
+    badge.label = NewText(badge, "GameFontHighlightSmall", 28, (14 - badgeHeight) / 2)
+    Window.Mobile.Size(badge.label, 11)
+    badge:Hide()
+    return badge
+  end
+  row.outposts = Badge("icon.swords")
+  row.siege = Badge("siege.tower")
+  row.scouted = Badge("war.empty.target")
+  row.siegeTime = NewText(row, "GameFontHighlightSmall", 0, nameTop - badgeHeight - 1, nil, "CENTER")
+  Window.Mobile.Size(row.siegeTime, 8)
+  row.siegeTime:SetHeight(10)
+
+  OnWidth(row, function(width)
+    local identity = math.floor(width * 0.30)
+    local badgeWidth = math.min(132, (width - identity - 3 * gap - 8) / 3)
+    local siegeLeft = identity + 2 * gap + badgeWidth
+    Place(divider, row, identity, -6)
+    Kit.SetRoom(row.name, identity - 58)
+    Kit.SetRoom(row.owner, identity - 74)
+    for _, badge in ipairs({ row.outposts, row.siege, row.scouted }) do
+      badge:SetWidth(badgeWidth)
+      Kit.SetRoom(badge.label, badgeWidth - 35)
+    end
+    Place(row.outposts, row, identity + gap, nameTop)
+    Place(row.siege, row, siegeLeft, nameTop)
+    Place(row.siegeTime, row, siegeLeft, nameTop - badgeHeight - 1)
+    Kit.SetRoom(row.siegeTime, badgeWidth)
+  end)
+end
+
+function SiegeRow.SetChecks(row, checks)
+  local outposts, siege, scouted
+  for index = 1, #checks do
+    local check = checks[index]
+    if check.key == "outposts" then outposts = check
+    elseif check.key == "siege" then siege = check
+    elseif check.key == "scouted" then scouted = check end
+  end
+  if outposts then
+    SetText(row.outposts.label, WF.L("Outposts Held: ") .. outposts.held .. " / " .. outposts.total, true)
+  end
+  if siege then
+    Skin():SetSlice3(row.siege.face, siege.ok and "siege.active" or "siege.badge")
+    SetText(row.siege.label, siege.ok and Paint("GOLD", "Siege Under Way") or "Siege Inactive")
+  end
+  SetText(row.siegeTime, siege and siege.remaining and Paint("N", siege.remaining .. " left") or "")
+  if scouted then
+    local anchor = siege and row.siege or row.outposts
+    if row.scouted.anchor ~= anchor then
+      row.scouted.anchor = anchor
+      row.scouted:ClearAllPoints()
+      row.scouted:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 12, 0)
+    end
+    SetText(row.scouted.label, scouted.ok and "Scouted" or Paint("BAD", "Not scouted"))
+  end
+  if (not not row.outposts:IsShown()) ~= (outposts ~= nil) then Show(row.outposts, outposts) end
+  if (not not row.siege:IsShown()) ~= (siege ~= nil) then Show(row.siege, siege) end
+  if (not not row.scouted:IsShown()) ~= (scouted ~= nil) then Show(row.scouted, scouted) end
+end
+
 function War:Build()
-  local panel = NewPanel(self, "Your Orders", 0, 0, CONTENT_WIDTH, 72)
+  local mobile = self.frame.wfMobile
+  local gap, inset, sectionGap = 8, 10, 2
+  local ordersHeight = 68
+  local orders = NewPanel(self, "Your Orders", 0, 0, CONTENT_WIDTH, ordersHeight)
+  local function OnWidth(frame, resize)
+    if mobile then mobile.OnWidth(frame, resize)
+    else resize(frame:GetWidth()) end
+  end
+
   self.orders = {}
-  local index = 1
-  while index <= 2 do
-    local row = NewFrame(panel, CONTENT_WIDTH - 12, 22)
-    Place(row, panel, 6, -23 - (index - 1) * 23)
-    Skin():RowBackground(row, 22)
-    Show(Skin():RowStripe(row), index % 2 == 0)
-    row.hover = Skin():RowStripe(row, Skin().HOVER_ALPHA)
-    row.icon = Skin():Icon(row, nil, 18, 18)
-    Place(row.icon, row, 6, -2)
-    row.text = NewText(row, "GameFontHighlightSmall", 32, -4, 270)
-    row.bar = Skin():Bar(row, 150, 10, "green")
-    Place(row.bar, row, 306, -6)
-    row.right = NewText(row, "GameFontHighlightSmall", 462, -4, 126, "RIGHT")
+  for index, icon in ipairs({ "icon.scout", "icon.swords" }) do
+    local row = NewFrame(orders, (CONTENT_WIDTH - 2 * inset - gap) / 2, 36)
+    Skin():RowBackground(row, 36)
+    row.idleIcon = Skin():Icon(row, icon, 22, 22)
+    row.icon = Skin():Icon(row, nil, 22, 22)
+    Place(row.idleIcon, row, 8, -7)
+    Place(row.icon, row, 8, -7)
+    row.text = NewText(row, "GameFontHighlight", 38, -3)
+    row.caption = NewText(row, "GameFontHighlightSmall", 38, -19)
+    Window.Mobile.Size(row.caption, mobile and 10 or 9)
+    row.caption:SetTextColor(0.75, 0.75, 0.75)
+    row.captionKey = index == 1 and "Start a scout to reveal targets" or "Launch an army from the Attack Builder"
+    row.bar = Skin():Bar(row, 86, 8, "green")
+    Place(row.bar, row, 38, -22)
+    row.right = NewText(row, "GameFontHighlightSmall", 132, -19, nil, "RIGHT")
+    OnWidth(orders, function(width)
+      local room = (width - 2 * inset - gap) / 2
+      Place(row, orders, inset + (index - 1) * (room + gap), -27)
+      row:SetWidth(room)
+      Kit.SetRoom(row.text, room - 46)
+      Kit.SetRoom(row.caption, room - 46)
+      Kit.SetRoom(row.right, room - 140)
+    end)
     self.orders[index] = row
-    index = index + 1
   end
-  Window.WatchHover(panel, self.orders)
 
-  panel = NewPanel(self, "Attack Builder", 0, -76, CONTENT_WIDTH, 120)
-  local swords = Skin():Icon(panel, "icon.swords", 22, 22)
-  Place(swords, panel, 10, -24)
-  self.capacity = NewText(panel, "GameFontHighlightSmall", 38, -24, 150)
-  self.capacityBar = Skin():Bar(panel, 140, 10, "gold")
-  Place(self.capacityBar, panel, 38, -38)
-  self.from = NewText(panel, "GameFontHighlightSmall", 196, -24, 360)
-  self.target = NewText(panel, "GameFontHighlightSmall", 196, -38, 360)
-  self.targetIcon = Skin():Icon(panel, nil, 24, 24)
-  Place(self.targetIcon, panel, 566, -22)
+  local builderTop = ordersHeight + sectionGap
+  local cellHeight, actionHeight = mobile and 38 or 32, mobile and 32 or 28
+  local cellsTop = 67
+  local actionTop = cellsTop + cellHeight + 6
+  local builderHeight = actionTop + actionHeight + 5
+  local builder = NewPanel(self, "Attack Builder", 0, -builderTop, CONTENT_WIDTH, builderHeight)
+  self.builder = builder
+  self.attackHeader = AttackHeader.Build(builder, inset, gap, OnWidth)
+
   self.cells = {}
-  index = 1
-  while index <= 3 do
-    local cell = NewFrame(panel, 196, 26)
-    Place(cell, panel, 6 + (index - 1) * 198, -54)
-    Skin():RowBackground(cell, 26)
-    cell.portrait = Skin():Icon(cell, nil, 20, 20)
-    Place(cell.portrait, cell, 5, -3)
-    cell.count = NewText(cell, "GameFontHighlightSmall", 30, -7, 100)
-    cell.minus = NewButton(cell, "dark", 26, 20, "-")
-    Place(cell.minus, cell, 132, -3)
-    cell.plus = NewButton(cell, "dark", 26, 20, "+")
-    Place(cell.plus, cell, 162, -3)
+  local stepWidth, stepHeight = mobile and 32 or 25, mobile and 24 or 16
+  for index = 1, 3 do
+    local cell = NewFrame(builder, (CONTENT_WIDTH - 2 * (inset + gap)) / 3, cellHeight)
+    Skin():RowBackground(cell, cellHeight)
+    cell.portrait = Skin():Icon(cell, nil, 24, 24)
+    Place(cell.portrait, cell, 7, (24 - cellHeight) / 2)
+    local nameTop = (28 - cellHeight) / 2
+    cell.name = NewText(cell, "GameFontHighlightSmall", 37, nameTop)
+    cell.count = NewText(cell, "GameFontHighlightSmall", 37, nameTop - 14)
+    cell.minus = NewButton(cell, "dark", stepWidth, stepHeight, "-")
+    cell.plus = NewButton(cell, "dark", stepWidth, stepHeight, "+")
+    OnWidth(builder, function(width)
+      local room = (width - 2 * (inset + gap)) / 3
+      local buttonsLeft = room - 2 * stepWidth - 11
+      Place(cell, builder, inset + (index - 1) * (room + gap), -cellsTop)
+      cell:SetWidth(room)
+      Kit.SetRoom(cell.name, buttonsLeft - 42)
+      Kit.SetRoom(cell.count, buttonsLeft - 42)
+      Place(cell.minus, cell, buttonsLeft, (stepHeight - cellHeight) / 2)
+      Place(cell.plus, cell, room - stepWidth - 6, (stepHeight - cellHeight) / 2)
+    end)
     self.cells[index] = cell
-    index = index + 1
   end
-  self.size = NewText(panel, "GameFontHighlightSmall", 12, -92, 150)
-  self.clock = Skin():Icon(panel, "icon.clock", 14, 16)
-  Place(self.clock, panel, 160, -90)
-  self.travel = NewText(panel, "GameFontHighlightSmall", 178, -92, 130)
-  self.warn = Skin():Icon(panel, "icon.warning", 14, 13)
-  Place(self.warn, panel, 312, -91)
-  self.reason = NewText(panel, "GameFontHighlightSmall", 330, -92, 180)
-  self.send = NewButton(panel, "red", 74, 24, "Send", Window.AskLaunch)
-  Place(self.send, panel, 520, -86)
-  local confirm = NewFrame(panel, CONTENT_WIDTH - 12, 26)
-  Place(confirm, panel, 6, -86)
-  GoldNotice.New(confirm)
-  confirm:SetFrameLevel((panel:GetFrameLevel() or 0) + 3)
-  self.confirmText = NewText(confirm, "GameFontHighlightSmall", 24, -7, 400)
-  local yes = NewButton(confirm, "red", 56, 22, "Yes", Window.Launch)
-  Place(yes, confirm, 456, -2)
-  local no = NewButton(confirm, "dark", 56, 22, "No", Window.CancelLaunch)
-  Place(no, confirm, 516, -2)
-  self.confirm = confirm
-  self.builder = panel
 
-  -- Rows 26 px apart (24 before 2026-11-16, user: the tab fills the space the
-  -- status strip left); 29 px since the tab reaches its full height (same
-  -- day, user), their contents 3 px lower to stay centred, the Settlement
-  -- Sieges panel keeping just its row and note at the bottom.
-  local half = math.floor((CONTENT_WIDTH - GAP) / 2)
-  local siegesHeight = 96
-  local listHeight = CONTENT_HEIGHT - siegesHeight - GAP - 200
-  local listRow = math.floor((listHeight - 27) / 4)
-  panel = NewPanel(self, "Enemy Targets", 0, -200, half, listHeight)
-  self.targets = NewList(panel, 4, listRow, -23, function(row)
-    row.icon = Skin():Icon(row, nil, 20, 20)
-    Place(row.icon, row, 3, -4)
-    row.name = NewText(row, "GameFontHighlightSmall", 26, -8, 120)
-    row.state = NewText(row, "GameFontHighlightSmall", 146, -8, 92)
-    row.button = NewButton(row, "dark", 44, 20, "Scout")
-    Place(row.button, row, half - 58 - Scroll.GUTTER, -4)
+  self:BuildActions(builder, inset, actionTop, actionHeight, OnWidth)
+  local lineTop = (14 - actionHeight) / 2
+  local confirm = NewFrame(builder, CONTENT_WIDTH - 2 * inset, actionHeight)
+  Place(confirm, builder, inset, -actionTop)
+  GoldNotice.New(confirm)
+  self.confirmText = NewText(confirm, "GameFontHighlightSmall", 12, lineTop)
+  local yes = NewButton(confirm, "red", 60, actionHeight - 4, "Yes", Window.Launch)
+  local no = NewButton(confirm, "dark", 60, actionHeight - 4, "No", Window.CancelLaunch)
+  if mobile then
+    self.send:SetHitRectInsets(0, 0, -2, -2)
+    yes:SetHitRectInsets(0, 0, -4, -4)
+    no:SetHitRectInsets(0, 0, -4, -4)
+  end
+  OnWidth(builder, function(width)
+    local room = width - 2 * inset
+    confirm:SetWidth(room)
+    Kit.SetRoom(self.confirmText, room - 152)
+    Place(yes, confirm, room - 133, -2)
+    Place(no, confirm, room - 66, -2)
+  end)
+  self.confirm = confirm
+  confirm:Hide()
+
+  local listTop = builderTop + builderHeight + sectionGap
+  local rowsTop, siegeRowHeight = 27, 44
+  local siegesHeight = rowsTop + siegeRowHeight + 3
+  -- The mobile stack drops by two gaps above the bottom drawer handle.
+  local bottomInset = mobile and 2 * Kit.MOBILE_PANEL_GAP + 8 or 3
+  local siegesTop = CONTENT_HEIGHT - bottomInset - siegesHeight
+  local listHeight = siegesTop - sectionGap - listTop
+  local slots = mobile and 3 or 4
+  local listRow = math.floor((listHeight - rowsTop - 4) / slots)
+  local columnGap = mobile and GAP or 10
+  local half = (CONTENT_WIDTH - columnGap) / 2
+
+  local atlas = WF.UIAtlas
+  local page, unit = #atlas.pages + 1, atlas.page / 64
+  atlas.pages[page] = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Atlas\\WFWarListEmpty"
+  atlas.pieces["war.empty.target"] = { p = page, x = 4 * unit, y = 4 * unit, w = 24 * unit, h = 24 * unit }
+  atlas.pieces["war.empty.threat"] = { p = page, x = 32 * unit, y = 4 * unit, w = 24 * unit, h = 24 * unit }
+
+  local function IntelList(title, right, icon, caption, build)
+    local panel = NewPanel(self, title, right and half + columnGap or 0, -listTop,
+      half, listHeight, 0.5, right and 0.5 or nil)
+    local list = NewList(panel, slots, listRow, -rowsTop, build)
+    local listInsets = 12 + Kit.Scroll.GUTTER
+    local height = list.bar.height
+    local empty = NewFrame(panel, panel.width - listInsets, height)
+    Place(empty, panel, 6, -rowsTop)
+    if mobile then Skin():RowBackground(empty, height) end
+    list.empty = empty
+
+    local textTop = (30 - height) / 2
+    local heading = Skin():Text(empty, "GameFontHighlight", nil, nil, true)
+    heading:SetHeight(14)
+    heading:SetPoint("TOP", empty, "TOP", 12, textTop)
+    SetText(heading, "None known")
+    local symbol = Skin():Icon(empty, icon, 16, 16)
+    symbol:SetPoint("RIGHT", heading, "LEFT", -8, 0)
+    local detail = NewText(empty, "GameFontHighlightSmall", 6, textTop - 15, nil, "CENTER")
+    Window.Mobile.Size(detail, mobile and 10 or 9)
+    detail:SetTextColor(0.75, 0.75, 0.75)
+    OnWidth(panel, function(width)
+      local room = width - listInsets
+      empty:SetWidth(room)
+      Kit.SetRoom(detail, room - 12)
+      SetText(detail, caption)
+    end)
+    return list
+  end
+  self.targets = IntelList("Enemy Targets", false, "war.empty.target", "No enemy targets have been discovered.", function(row)
+    local height = row:GetHeight()
+    local textTop = (14 - height) / 2
+    row.icon = Skin():Icon(row, nil, 16, 16)
+    Place(row.icon, row, 6, (16 - height) / 2)
+    row.name = NewText(row, "GameFontHighlightSmall", 28, textTop)
+    row.state = NewText(row, "GameFontHighlightSmall", 0, textTop, 91)
+    local buttonHeight = height - 2
+    row.button = NewButton(row, "dark", 49, buttonHeight, "Scout")
+    if mobile then row.button:SetHitRectInsets(0, 0, -3, -3) end
+    OnWidth(row, function(width)
+      Kit.SetRoom(row.name, width - 182)
+      Place(row.state, row, width - 148, textTop)
+      Place(row.button, row, width - 53, -1)
+    end)
   end)
   self.targetIds = {}
-  -- "none known" sits centred in the empty list (2026-11-16, user), not in the title bar.
-  self.targets.panel.empty = NewText(self.targets.panel, "GameFontHighlightSmall", 0, -math.floor(listHeight / 2) - 6, half, "CENTER")
-  panel = NewPanel(self, "Threats to Your Faction", half + GAP, -200, half, listHeight)
-  self.threats = NewList(panel, 4, listRow, -23, function(row)
-    row.icon = Skin():Icon(row, nil, 18, 18)
-    Place(row.icon, row, 4, -5)
-    row.name = NewText(row, "GameFontHighlightSmall", 26, -8, 130)
-    row.state = NewText(row, "GameFontHighlightSmall", 156, -8, 130 - Scroll.GUTTER, "RIGHT")
+  self.threats = IntelList("Threats to Your Faction", true, "war.empty.threat", "No active threats against your faction.", function(row)
+    local height = row:GetHeight()
+    local textTop = (14 - height) / 2
+    row.icon = Skin():Icon(row, nil, 16, 16)
+    Place(row.icon, row, 6, (16 - height) / 2)
+    row.name = NewText(row, "GameFontHighlightSmall", 28, textTop)
+    row.state = NewText(row, "GameFontHighlightSmall", 0, textTop, 112, "RIGHT")
+    OnWidth(row, function(width)
+      Kit.SetRoom(row.name, width - 152)
+      Place(row.state, row, width - 118, textTop)
+    end)
   end)
-  self.threats.panel.empty = NewText(self.threats.panel, "GameFontHighlightSmall", 0, -math.floor(listHeight / 2) - 6, half, "CENTER")
   self.threatList = {}
   self.threatPool = {}
 
-  panel = NewPanel(self, "Settlement Sieges", 0, siegesHeight - CONTENT_HEIGHT, CONTENT_WIDTH, siegesHeight)
-  self.sieges = NewList(panel, 1, 54, -23, function(row)
-    row.icon = Skin():Icon(row, nil, 32, 32)
-    Place(row.icon, row, 6, -9)
-    row.name = NewText(row, "GameFontHighlight", 44, -10, 150)
-    row.badge = Skin():Icon(row, nil, 12, 14)
-    Place(row.badge, row, 44, -30)
-    row.owner = NewText(row, "GameFontHighlightSmall", 60, -31, 120)
-    row.checks = {}
-    local c = 1
-    while c <= 3 do
-      local mark = Skin():Icon(row, nil, 12, 12)
-      Place(mark, row, 200, -4 - (c - 1) * 16)
-      row.checks[c] = { mark = mark, text = NewText(row, "GameFontHighlightSmall", 216, -4 - (c - 1) * 16, 370) }
-      c = c + 1
-    end
-  end)
+  local sieges = NewPanel(self, "Settlement Sieges", 0, -siegesTop, CONTENT_WIDTH, siegesHeight)
+  SiegeRow.RegisterArt()
+  self.sieges = NewList(sieges, 1, siegeRowHeight, -rowsTop, function(row) SiegeRow.Build(row, OnWidth) end)
   self.siegeIds = {}
-  self.siegeNote = NewText(panel, "GameFontDisableSmall", 10, -80, CONTENT_WIDTH - 20)
+  local emptyTop = -rowsTop + (14 - self.sieges.bar.height) / 2
+  self.sieges.empty = NewText(sieges, "GameFontHighlightSmall", inset, emptyTop, nil, "CENTER")
+  OnWidth(sieges, function(width) Kit.SetRoom(self.sieges.empty, width - 2 * inset) end)
 end
 
 local function OrderRow(row, kind, order, now, faction)
+  local active = order ~= nil
+  if row.active ~= active then
+    row.active = active
+    Show(row.idleIcon, not active)
+    Show(row.icon, active)
+    Show(row.bar, active)
+  end
+  SetText(row.caption, not active and faction and row.captionKey or "")
   if order then
     UnitIcon(row.icon, kind == "scout" and "SCOUT" or "FOOTMAN", faction)
-    row.icon:Show()
     if kind == "scout" then
       SetText(row.text, WF.Army:Name("SCOUT", faction) .. Paint("DIM", "  to  ") .. WF.Scout:Label(order.target))
     else
@@ -567,12 +945,9 @@ local function OrderRow(row, kind, order, now, faction)
         .. WF.Attack.Composition(order, faction) .. ")"))
     end
     Skin():SetBar(row.bar, Progress(order, now), kind == "scout" and "green" or (faction == "H" and "red" or "blue"))
-    row.bar:Show()
     SetText(row.right, Paint("GOOD", Arrives(order, now)))
   else
-    row.icon:Hide()
-    row.bar:Hide()
-    SetText(row.text, Paint("DIM", kind == "scout" and "No scout travelling" or "No army marching"))
+    SetText(row.text, kind == "scout" and "No scout travelling" or "No army marching")
     SetText(row.right, "")
   end
 end
@@ -594,8 +969,9 @@ function War:Update(now)
   local faction = MyFaction()
   local reserve = WF.Army and WF.Army:Reserve()
   if not WF.Scout or not WF.Attack or not WF.Map or not reserve or not faction then
-    OrderRow(self.orders[1], "scout", nil, now, "A")
+    OrderRow(self.orders[1], "scout", nil, now)
     SetText(self.orders[2].text, Paint("BAD", "Unavailable: no saved data, identity or faction yet"))
+    SetText(self.orders[2].caption, "")
     return
   end
   local attack, scout, map, capture = WF.Attack, WF.Scout, WF.Map, WF.Capture
@@ -606,21 +982,21 @@ function War:Update(now)
   local army = Window.army
   local capacity = attack:AssaultCapacity(faction)
   local size = attack.Size(army)
-  SetText(self.capacity, "Assault Capacity: " .. Paint(size > capacity and "BAD" or "WHITE", size .. " / " .. capacity))
-  Skin():SetBar(self.capacityBar, capacity > 0 and size / capacity or 0, size > capacity and "red" or "gold")
-  local origin, why = WF.Army:DeparturePlace()
-  SetText(self.from, Paint("DIM", "Leave from: ") .. (origin and AreaName(origin) or Paint("BAD", why)))
+  local header = self.attackHeader
+  SetText(header.count, Paint(size > capacity and "BAD" or "GOLD", size) .. " / " .. capacity)
+  Skin():SetBar(header.bar, capacity > 0 and size / capacity or 0, size > capacity and "red" or "gold")
+  local origin = WF.Army:DeparturePlace()
   local target = Window.target and attack:Target(Window.target)
-  SetText(self.target, Paint("DIM", "Target: ") .. (target and AreaName(target) or Paint("DIM", "pick a found target below")))
-  Show(self.targetIcon, target ~= nil)
-  if target then Window.SetPoiIcon(self.targetIcon, target, OtherFaction(faction)) end
+  AttackHeader.Place(header.origin, origin, faction)
+  AttackHeader.Place(header.target, target, OtherFaction(faction))
   local index = 1
   for index = 1, #self.cells do
     local cell = self.cells[index]
     local key = attack.UNIT_ORDER[index]
     local count = army[attack.FIELDS[key]]
     UnitIcon(cell.portrait, key, faction)
-    SetText(cell.count, WF.Army:Name(key, faction) .. " " .. Paint("GOLD", count) .. Paint("DIM", "/" .. reserve[key]))
+    SetText(cell.name, WF.Army:Name(key, faction))
+    SetText(cell.count, Paint("GOLD", count) .. Paint("N", " / " .. reserve[key]))
     SetAction(cell.minus, "-", Window.ChangeArmy, key, -1, count > 0)
     SetAction(cell.plus, "+", Window.ChangeArmy, key, 1, count < reserve[key])
   end
@@ -629,20 +1005,24 @@ function War:Update(now)
   -- The Front Network travel the order would take if it left now (0123 § 5).
   local duration = origin and target and (scout:DepartureTravel(origin, target, faction))
   SetText(self.travel, duration and ("Travel: " .. Duration(duration)) or Paint("DIM", "Travel: -"))
+  Show(self.actions, not Window.launch)
+  Show(self.confirm, Window.launch)
   if Window.launch then
     SetText(self.confirmText, Paint("GOLD", "Send " .. attack.Composition(army, faction) .. "? The units never come back."))
-    self.confirm:Show()
-  else
-    self.confirm:Hide()
   end
   local ready, reason = false, "pick a target first"
   if target then ready, reason = attack:Check(target.id, army, now) end
-  if ready then
-    SetText(self.reason, Paint("BAD", "The units never come back"))
-  else
-    SetText(self.reason, Paint("BAD", "Cannot send: " .. tostring(reason)))
+  local hasTarget = not not target
+  if self.actionTarget.hasTarget ~= hasTarget then
+    self.actionTarget.hasTarget = hasTarget
+    local card = self.actionTarget:GetParent()
+    Place(self.actionTarget, card, 27, ((hasTarget and 26 or 14) - card:GetHeight()) / 2)
   end
-  Skin():SetButton(self.send, "Send", ready and true or false)
+  SetText(self.actionTarget, WF.L("Target: ") .. Paint(target and "WHITE" or "N",
+    target and AreaName(target) or WF.L("None selected")), true)
+  SetText(self.reason, target and Paint("BAD", ready and "The units never come back"
+    or "Cannot send: " .. tostring(reason)) or "")
+  SetSendButton(self, not not ready)
 
   -- Enemy targets: places the other faction holds, confirmed or, on a neutral
   -- registry, as the map shows them (decision 0067).
@@ -652,6 +1032,7 @@ function War:Update(now)
   end)
   local distance = PlayerDistanceContext()
   SortByPlayerDistance(self.targetIds, count, distance)
+  if (self.targets.count == 0) ~= (count == 0) then Show(self.targets.empty, count == 0) end
   FillList(self.targets, count, function(row, item)
     local id = self.targetIds[item]
     local area = scout:Target(id)
@@ -669,7 +1050,6 @@ function War:Update(now)
       row.button:Hide()
     end
   end)
-  SetText(self.targets.panel.empty, count == 0 and Paint("DIM", "none known") or "")
 
   -- Threats: enemy armies, battles and enemy scouts heading to our places.
   local threats, pool = self.threatList, self.threatPool
@@ -702,6 +1082,7 @@ function War:Update(now)
     threats[extra] = nil
     extra = extra + 1
   end
+  if (self.threats.count == 0) ~= (n == 0) then Show(self.threats.empty, n == 0) end
   FillList(self.threats, n, function(row, item)
     local threat = threats[item]
     SetText(row.name, AreaName(map.areas[threat.id]))
@@ -716,7 +1097,6 @@ function War:Update(now)
       SetText(row.state, Paint("BAD", "Scout in " .. Duration(math.max(0, threat.left))))
     end
   end)
-  SetText(self.threats.panel.empty, n == 0 and Paint("DIM", "none known") or "")
 
   -- Settlement sieges: the Settlements the Active Front opens to the faction
   -- (decision 0098), or, without routes, every Settlement it does not hold.
@@ -736,34 +1116,9 @@ function War:Update(now)
     SetText(row.name, AreaName(area))
     Skin():Apply(row.badge, owner == "A" and "badge.alliance" or owner == "H" and "badge.horde" or "badge.neutral")
     SetText(row.owner, FactionText(owner))
-    local all = capture:SiegeChecklist(id, faction, now)
-    -- Every listed Settlement is on the front: its own line adds nothing.
-    local list = {}
-    for index = 1, #all do
-      if not (all[index].ok and all[index].text == "On the active front") then list[#list + 1] = all[index] end
-    end
-    local c = 1
-    while c <= 3 do
-      local check = list[c]
-      if check then
-        Skin():Apply(row.checks[c].mark, check.ok and "icon.check" or "icon.cross")
-        row.checks[c].mark:Show()
-        SetText(row.checks[c].text, check.ok and check.text or Paint("BAD", check.text))
-      else
-        row.checks[c].mark:Hide()
-        SetText(row.checks[c].text, "")
-      end
-      c = c + 1
-    end
+    SiegeRow.SetChecks(row, capture:SiegeChecklist(id, faction, now))
   end)
-  if front then
-    -- One short line per continent: the front's place or its running siege.
-    SetText(self.siegeNote, Paint("DIM", table.concat(front:Lines(now), "  |  ")))
-  elseif count == 0 then
-    SetText(self.siegeNote, Paint("DIM", "Your faction holds every Settlement."))
-  else
-    SetText(self.siegeNote, "Then " .. capture.SIEGE_ATTACKERS .. " players of your faction standing inside start the siege.")
-  end
+  SetText(self.sieges.empty, count == 0 and Paint("N", front and "None known" or "Your faction holds every Settlement.") or "")
 end
 
 function War:Summary()

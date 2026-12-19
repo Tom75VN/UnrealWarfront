@@ -55,7 +55,7 @@ local CHANNEL_ID_BY_TYPE = { HELLO = "HI", DATA = "D" }
 -- (modules/far_players.lua, decision 0148), channel only.
 local CHANNEL_TYPE_BY_ID = { HI = "HELLO", D = "DATA", V = "VERSION", B = "BEACON", R = "RELAY", NP = "NETWORK",
   F = "FORWARD", BD = "BOARD", BQ = "BOARD", BP = "BOARD", AM = "ALLIES", LJ = "LAYER", LN = "LAYER",
-  GF = "GROUPS", SR = "SCORES", RQ = "REALMS", RA = "REALMS", PW = "PLAYERS" }
+  GF = "GROUPS", SR = "SCORES", RQ = "REALMS", RA = "REALMS", PW = "PLAYERS", PF = "PLAYER_FACTION" }
 local CAPTURE_IDS = {
   P = true, S = true, Q = true, K = true, H = true, HQ = true, OD = true, OL = true, X = true,
   G = true, GD = true, GQ = true, SC = true, SQ = true, SL = true, AC = true, AQ = true, AL = true, AR = true,
@@ -770,8 +770,11 @@ local function FindJoinedChannel(requestedName)
   return nil, "channel is not joined or the join is still pending"
 end
 
--- The channel carries Warfront's data as chat text, so no chat window shows it.
--- The one exception is a window named exactly like the channel: /wf tab opens it.
+-- The channel carries Warfront's data as chat text, so the main chat window
+-- never shows it. /wf tab opens a window named exactly like the channel; any
+-- other window shows it only when the player adds it.
+local MAIN_CHAT_WINDOW = 1
+
 local function ChannelTabName(channelName)
   if type(channelName) ~= "string" then return nil end
   if string.lower(channelName) == string.lower(DEFAULT_CUSTOM_CHANNEL) then return DEFAULT_CUSTOM_CHANNEL end
@@ -849,23 +852,27 @@ end
 -- openTab: /wf tab asked for the window that shows the raw lines.
 local function ApplyChannelDisplay(channel, openTab)
   if not channel then return false, "channel is unavailable" end
+  ListChannel(MAIN_CHAT_WINDOW, channel.name, false)
   if openTab then
     local chatFrame, tabError = OpenChannelTab(channel.name)
     if not chatFrame then return false, tabError end
   end
-  for frameIndex = 1, MaxChatWindows() do
-    ListChannel(frameIndex, channel.name, TabShowsChannel(frameIndex, channel.name))
+  for frameIndex = MAIN_CHAT_WINDOW + 1, MaxChatWindows() do
+    if TabShowsChannel(frameIndex, channel.name) then ListChannel(frameIndex, channel.name, true) end
   end
   return true
 end
 
--- Display guard: a window saved by the client, or another addon, may list the
--- channel again. The stock chat handler is asked to skip our channel's events
--- unless the window is the channel's own tab. Display only: reception has its
--- own frame.
+-- Display guard: the client or another addon may list the channel on the main
+-- window again, so the stock chat handler is asked to skip all of its events
+-- there. In other windows only players coming and going are skipped, except in
+-- the channel's own tab. Display only: reception has its own frame.
 local CHANNEL_DISPLAY_EVENTS = {
   CHAT_MSG_CHANNEL = true, CHAT_MSG_CHANNEL_JOIN = true, CHAT_MSG_CHANNEL_LEAVE = true,
   CHAT_MSG_CHANNEL_NOTICE = true, CHAT_MSG_CHANNEL_NOTICE_USER = true, CHAT_MSG_CHANNEL_LIST = true,
+}
+local CHANNEL_CROWD_EVENTS = {
+  CHAT_MSG_CHANNEL_JOIN = true, CHAT_MSG_CHANNEL_LEAVE = true, CHAT_MSG_CHANNEL_NOTICE_USER = true,
 }
 
 -- arg9 is the bare channel name; arg4 the numbered one ("7. Warfront").
@@ -881,7 +888,9 @@ local function HidesChannelEvent(chatFrame, eventName)
   if not name or string.lower(name) ~= string.lower(DEFAULT_CUSTOM_CHANNEL) then return false end
   if type(chatFrame) == "table" and type(chatFrame.GetID) == "function" then
     local ok, frameIndex = pcall(chatFrame.GetID, chatFrame)
-    if ok and type(frameIndex) == "number" and TabShowsChannel(frameIndex, DEFAULT_CUSTOM_CHANNEL) then return false end
+    if ok and type(frameIndex) == "number" and frameIndex ~= MAIN_CHAT_WINDOW then
+      return CHANNEL_CROWD_EVENTS[eventName] == true and not TabShowsChannel(frameIndex, DEFAULT_CUSTOM_CHANNEL)
+    end
   end
   return true
 end
@@ -921,6 +930,10 @@ local function OnChannelJoined(channel)
   if WF.Catchup then
     local joined, joinError = pcall(WF.Catchup.OnJoined, WF.Catchup)
     if not joined then WF.RecordError("catch-up join", joinError) end
+  end
+  if WF.Stock then
+    local joined, joinError = pcall(WF.Stock.OnJoined, WF.Stock)
+    if not joined then WF.RecordError("stock join", joinError) end
   end
   -- Scouts under way and discoveries (modules/scout.lua, decision 0050).
   if WF.Scout then
@@ -1809,6 +1822,7 @@ local function PrintHelp()
   WF.Print("/wf where (your position and the place you stand in)")
   WF.Print("/wf groups (open the Group Finder)")
   WF.Print("/wf settings (open the settings)")
+  WF.Print("/wf paste (paste cloud data)")
   WF.Print("/wf army (reserve, unit costs and whether you can recruit here)")
   WF.Print("/wf recruit <unit> [count] (in your capital, or a Settlement or War Camp held by your faction; footman, rifleman, mortar, scout)")
   WF.Print("/wf res (your resources, and the stock of the Gold Mine, Forest or Farm you stand in)")
@@ -1922,6 +1936,12 @@ local function SlashCommand(message)
     WF.MainWindow:Toggle()
     return
   end
+  if string.lower(scope) == "unlock" then
+    if not WF.MainWindow or not WF.MainWindow.ToggleLevelOpen or not WF.MainWindow:ToggleLevelOpen() then
+      WF.Print("the Warfront window is unavailable (restart the client after an update)")
+    end
+    return
+  end
   if string.lower(scope) == "welcome" then
     if not WF.Welcome or not WF.Welcome.Toggle or not WF.Welcome:Toggle() then
       WF.Print("the welcome window is unavailable (restart the client after an update)")
@@ -1950,6 +1970,10 @@ local function SlashCommand(message)
   end
   if string.lower(scope or "") == "settings" then
     if not WF.SettingsPanel or not WF.SettingsPanel:Open() then WF.Print("the Warfront window is unavailable") end
+    return
+  end
+  if string.lower(scope or "") == "paste" then
+    if not WF.SettingsPanel or not WF.SettingsPanel:OpenCloudPaste() then WF.Print("the Warfront window is unavailable") end
     return
   end
   if string.lower(scope or "") == "where" then

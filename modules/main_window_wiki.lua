@@ -698,7 +698,7 @@ end }
 local Kit = Window.Kit
 local UI = {
   CONTENTS_WIDTH = 178, LINK = "ffffa3", LINK_FIRST = 16, LINKS = 60, HISTORY = 30,
-  TOP = 30, PAD = 12, BAR = 6, THUMB_MIN = 12, WHEEL = 40,
+  TOP = 12, PAD = 12, BAR = 6, THUMB_MIN = 12, WHEEL = 40,
   BULLET = 12, GAP = 6, HEADING_GAP = 8, AFTER_HEADING = 4, AFTER_LINE = 3,
 }
 Wiki.UI = UI
@@ -788,13 +788,15 @@ function Guide:BuildHome(height)
   local width = UI.CONTENTS_WIDTH
   local contents = skin:Panel(self.home, "Contents", width, height)
   Kit.Place(contents, self.home, 0, 0)
+  contents.note:Hide()
   self:Backdrop(contents)
   -- As many 22 px rows as fit, stretched to end on the panel's bottom edge.
-  local slots = math.floor((height - 26) / 22)
+  local slots = math.floor((height - 26) / (Window.host and 38 or 22))
   self.menu = Kit.NewList(contents, slots, (height - 26) / slots, -24, function(row)
     Kit.NavRow(row, (height - 26) / slots - 1)
-    row.heading = Kit.NewText(row, "GameFontNormalSmall", 8, -3, row:GetWidth() - 16)
-    row.text = Kit.NewText(row, "GameFontHighlightSmall", 20, -3, row:GetWidth() - 28)
+    local y = Window.host and -11 or -3
+    row.heading = Kit.NewText(row, "GameFontNormalSmall", 8, y, row:GetWidth() - 16)
+    row.text = Kit.NewText(row, "GameFontHighlightSmall", 20, y, row:GetWidth() - 28)
     -- A click opens the category or the page.
     local hit = create("Button", nil, row)
     hit:SetAllPoints(row)
@@ -803,42 +805,66 @@ function Guide:BuildHome(height)
   -- The longest menu (every category and the largest one open) fits its rows,
   -- so the rows take the scrollbar's gutter and reach the panel's right side
   -- (user, 2026-11-16).
-  for index = 1, #self.menu.rows do self.menu.rows[index]:SetWidth(contents.width - 12) end
-  self.menu.bar:Hide()
+  if not Window.host then
+    for index = 1, #self.menu.rows do self.menu.rows[index]:SetWidth(contents.width - 12) end
+    self.menu.bar:Hide()
+  end
   local reader = skin:Panel(self.home, "", Kit.CONTENT_WIDTH - width - Kit.GAP, height)
   Kit.Place(reader, self.home, width + Kit.GAP, 0)
+  reader.title:GetParent():Hide()
   self:Backdrop(reader)
   self.reader = reader
-  self.back = skin:Button(reader, "dark", 56, 16, function() Guide:Back() end)
-  self.back:SetPoint("TOPRIGHT", reader, "TOPRIGHT", -8, -5)
+  self.pool = { heading = { used = 0 }, body = { used = 0 }, dot = { used = 0 }, link = { used = 0 } }
   self:BuildSheet(reader, height)
+  local mobile = reader.wfMobile
+  if mobile then
+    mobile.OnWidth(self.home, function(room)
+      local readerWidth = room - width - Kit.GAP
+      reader:SetWidth(readerWidth)
+      self:ResizeSheet(reader, readerWidth)
+      self.rendered = nil
+    end)
+  end
   -- Opening the window again rebuilds the page, so its numbers are current.
   self.home:SetScript("OnShow", function() Guide.rendered = nil end)
 end
 
 -- The reader's scrolling page: a scroll frame, its page frame
 -- and a scrollbar like the lists' (wheel, click on the track, drag the thumb).
-function Guide:BuildSheet(reader, height)
+function Guide:BuildSheet(reader, height, top)
   local create, skin = Kit.GetGlobal("CreateFrame"), Kit.Skin()
   local width = reader.width - 2 * UI.PAD - UI.BAR - 2
+  top = top or UI.TOP
+  local viewHeight = height - top - 10
   local scroll = create("ScrollFrame", nil, reader)
-  scroll:SetPoint("TOPLEFT", reader, "TOPLEFT", UI.PAD, -UI.TOP)
+  scroll:SetPoint("TOPLEFT", reader, "TOPLEFT", UI.PAD, -top)
   scroll:SetWidth(width)
-  scroll:SetHeight(height - UI.TOP - 10)
-  local sheet = create("Frame", nil, scroll)
+  scroll:SetHeight(viewHeight)
+  local view = Window.host and Window.Mobile.Reader(self, scroll, width, viewHeight)
+  local sheet = create("Frame", nil, view or scroll)
   sheet:SetWidth(width)
   sheet:SetHeight(1)
-  scroll:SetScrollChild(sheet)
-  self.scroll, self.sheet, self.sheetWidth, self.viewHeight = scroll, sheet, width, height - UI.TOP - 10
-  self.offset, self.range, self.pool = 0, 0, { heading = { used = 0 }, body = { used = 0 }, dot = { used = 0 },
-    link = { used = 0 } }
-  skin:OnWheel(scroll, function(delta) Guide:ScrollTo(Guide.offset - delta * UI.WHEEL) end)
+  if not view then scroll:SetScrollChild(sheet) end
+  self.scroll, self.sheet, self.sheetWidth, self.viewHeight = scroll, sheet, width, viewHeight
+  self.viewFrame, self.sheetTop = view, top
+  self.offset, self.range = 0, 0
+  skin:OnWheel(scroll, function(delta) self:ScrollTo(self.offset - delta * UI.WHEEL) end)
   self:BuildBar(reader)
+end
+
+function Guide:ResizeSheet(reader, room)
+  reader.width = room
+  local width = room - 2 * UI.PAD - UI.BAR - 2
+  self.scroll:SetWidth(width)
+  if self.viewFrame then self.viewFrame:SetWidth(width) end
+  self.sheet:SetWidth(width)
+  self.sheetWidth = width
+  Kit.Place(self.bar, reader, room - 6 - UI.BAR, -self.sheetTop)
 end
 
 function Guide:BuildBar(reader)
   local bar = Kit.NewFrame(reader, UI.BAR, self.viewHeight)
-  Kit.Place(bar, reader, reader.width - 6 - UI.BAR, -UI.TOP)
+  Kit.Place(bar, reader, reader.width - 6 - UI.BAR, -self.sheetTop)
   local track = bar:CreateTexture(nil, "BACKGROUND")
   track:SetTexture("Interface\\Buttons\\WHITE8X8")
   track:SetVertexColor(0, 0, 0, 0.35)
@@ -857,9 +883,9 @@ function Guide:BuildBar(reader)
     return top - y / bar:GetEffectiveScale()
   end
   local function Drag()
-    local depth, room = Depth(), Guide.viewHeight - (bar.thumbHeight or 0)
+    local depth, room = Depth(), self.viewHeight - (bar.thumbHeight or 0)
     if not depth or not bar.thumbHeight or room <= 0 then return end
-    Guide:ScrollTo((depth - bar.grab) / room * Guide.range)
+    self:ScrollTo((depth - bar.grab) / room * self.range)
   end
   bar:EnableMouse(true)
   bar:SetScript("OnMouseDown", function(_, button)
@@ -882,7 +908,8 @@ function Guide:ScrollTo(offset)
   if offset > self.range then offset = self.range end
   if offset < 0 then offset = 0 end
   self.offset = offset
-  self.scroll:SetVerticalScroll(offset)
+  if Window.host then Kit.Place(self.sheet,self.sheet:GetParent(),0,offset)
+  else self.scroll:SetVerticalScroll(offset) end
   local bar, view = self.bar, self.viewHeight
   if self.range <= 0 then
     bar.thumbHeight = nil
@@ -922,7 +949,7 @@ function Guide:Take(kind)
       end)
       piece:SetScript("OnLeave", function() GameTooltip:Hide() end)
     else
-      piece = Kit.Skin():Text(self.sheet, TEMPLATES[kind])
+      piece = Kit.Skin():Text(self.sheet, TEMPLATES[kind], nil, nil, kind == "heading" and "large" or true)
     end
     pool[pool.used] = piece
   end
@@ -972,7 +999,7 @@ function Guide:Render()
         text, x = string.sub(line, 3), UI.BULLET
       end
       y = y + gap
-      local template = TEMPLATES[kind]
+      local template = WF.Text.Key(TEMPLATES[kind], kind == "heading")
       local step = WF.Text.LineHeight(template)
       if x > 0 then self:Take("dot"):SetPoint("TOPLEFT", sheet, "TOPLEFT", 3, -y - 4) end
       local links = {}

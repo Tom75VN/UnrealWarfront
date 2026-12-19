@@ -30,6 +30,7 @@ local MapIDForKey = Kit.MapIDForKey
 
 local DRAWER_WIDTH = 342
 local DRAWER_HEIGHT = 450
+local ROUTE_TAB_HEIGHT = 28
 local DRAWER_DURATION = 0.6 -- matches the 0.6 s drawer sounds
 local FRONT_DRAWER_OPEN_SOUND = "Interface\\AddOns\\unrealWarfront\\media\\Sounds\\LeftGlueScreenPopUpShort.wav"
 local FRONT_DRAWER_CLOSE_SOUND = "Interface\\AddOns\\unrealWarfront\\media\\Sounds\\LeftGlueScreenPopDownShort.wav"
@@ -62,8 +63,6 @@ do
   end
 end
 local FRONT_ZONE_TEXTURE_WIDTH, FRONT_ZONE_TEXTURE_HEIGHT = 430, 143
-local FRONT_ZONE_BACKDROP_HEIGHT = math.floor((DRAWER_WIDTH - 20) * FRONT_ZONE_TEXTURE_HEIGHT
-  / FRONT_ZONE_TEXTURE_WIDTH + 0.5)
 -- Front card banner of your faction: texture, width, height (tools/build_flags.py).
 local FRONT_FLAGS = {
   A = { "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Flag\\WFFlagAlliance", 400, 60 },
@@ -71,6 +70,8 @@ local FRONT_FLAGS = {
 }
 local FRONT_FLAG_WIDTH = 280
 local FRONT_TITLE_SIZE = 20 -- gold zone name cap height
+local FRONT_TITLE_SIZE_ZH = 25 -- the same for Chinese, whose characters read small at 20
+local FRONT_TITLE_CENTER = -60 -- zone name centre, below the card top
 local FRONT_HEADER_TITLE_SIZE = 10 -- gold "Active Front" header title cap height (fits the 20 px header)
 local GOAL_FRAME_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Front\\FrontObjectiveFrame"
 local GOAL_DIVIDER_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Front\\FrontObjectiveDivider"
@@ -81,7 +82,6 @@ local GOAL_DIVIDER_H = 29
 local GOAL_TEXT_WIDTH = 160 -- goal text column, left of the divider
 local GOAL_PLAYERS_WIDTH = 44 -- allied count over "allies", right of the divider, clear of the end cap
 local FRONT_CARD_DROP = 8 -- card, panorama and banner sit this far below the header so the title is clear
-local FRONT_SIEGE_TOP = 28 + FRONT_CARD_DROP + FRONT_ZONE_BACKDROP_HEIGHT + 8 -- "Your objective" panel top in the body
 local FRONT_GARRISON_H = 44 -- Garrison bar and detail rows under the victory goal strip
 local FRONT_BODY_PAD = 10 -- body margin under its last row
 -- Siege countdown ring around the target (map node layout, 64 texels): padded
@@ -109,8 +109,8 @@ local OUTPOST_FACTIONS = { H = true, A = true }
 local OUTPOST_SLOTS = 3
 local OUTPOST_W, OUTPOST_H = 48, 61
 -- Row inside "Your objective": centred title between two gold dividers, then
--- the towers centred on their rail, OUTPOST_GAP apart.
-local OUTPOST_ROW_W, OUTPOST_TOWER_Y, OUTPOST_GAP = 306, -18, 100
+-- the towers centred on their rail, a tower gap apart.
+local OUTPOST_ROW_BASE, OUTPOST_TOWER_Y, OUTPOST_GAP_BASE = 306, -18, 100
 -- Row top inside the panel (4 px below the objective line) and its bottom.
 local OUTPOST_ROW_TOP = -66
 local OUTPOST_ROW_BOTTOM = -OUTPOST_ROW_TOP + OUTPOST_H - OUTPOST_TOWER_Y
@@ -118,6 +118,21 @@ local OUTPOST_RAIL_H = 10
 -- Keep the original 14 px outer margins, but let the title borrow room from
 -- both dividers. Each divider keeps enough width to remain recognisable.
 local OUTPOST_DIVIDER_INSET, OUTPOST_DIVIDER_MIN = 14, 24
+local Mobile = Window.Mobile
+-- Mobile only (Window.host): its text reads larger, so the rows get more air than on desktop.
+local MOBILE_GAP = { card = 10, title = 3, owner = 8, target = 4, outposts = 8, check = 4,
+  strip = 10, stripGap = 6 }
+local function Gap(key) return Window.host and MOBILE_GAP[key] or 0 end
+-- Mobile only: the Active Front drawer is 20% wider; every width-bound row follows.
+local function Extra() return Window.host and math.floor(DRAWER_WIDTH * 0.2 + 0.5) or 0 end
+local function RowW() return OUTPOST_ROW_BASE + Extra() end
+local function TowerGap() return OUTPOST_GAP_BASE + math.floor(Extra() / 3 + 0.5) end
+-- The panorama keeps its proportions; the card is the panorama's height.
+local function CardHeight()
+  return math.floor((DRAWER_WIDTH + Extra() - 20) * FRONT_ZONE_TEXTURE_HEIGHT / FRONT_ZONE_TEXTURE_WIDTH + 0.5)
+    + Gap("card")
+end
+local function SiegeTop() return 28 + FRONT_CARD_DROP + CardHeight() + 8 end -- "Your objective" panel top in the body
 local DRAWER_ROUTES = {
   { id = "KA", label = "Kalimdor" },
   { id = "EK", label = "Eastern Kingdoms" },
@@ -157,6 +172,29 @@ end
 -- your Settlement the other faction targets once the lines meet (grey while
 -- only targeted, orange once an Outpost is lost) on the card's bottom row.
 -- Returns the threat level, that Settlement and your target.
+-- Mobile only: the objective, zone and owner lines sit centred between the
+-- banner's bottom edge and the inside of the frame (or the Defend row).
+local function CardTextShift(drawer, defending)
+  local flagHeight = drawer.flag:GetHeight()
+  if not flagHeight or flagHeight <= 0 then flagHeight = 42 end
+  local top = 12 - flagHeight
+  -- The panorama's bottom 16 texels contain the gold trim and transparent margin.
+  local bottom = defending and -(88 + Gap("card"))
+    or -drawer.frontCard:GetHeight() * (FRONT_ZONE_TEXTURE_HEIGHT - 16) / FRONT_ZONE_TEXTURE_HEIGHT
+  local blockTop, blockBottom = -32, -(75 + Gap("owner")) - 14
+  return math.floor((top + bottom) / 2 - (blockTop + blockBottom) / 2 + 0.5)
+end
+
+local function PlaceCardText(drawer)
+  local shift = drawer.cardShift
+  drawer.objective:ClearAllPoints()
+  drawer.objective:SetPoint("TOP", drawer.frontCard, "TOP", 0, -32 + shift)
+  drawer.owner:ClearAllPoints()
+  drawer.owner:SetPoint("TOP", drawer.frontCard, "TOP", 0, -75 - Gap("owner") + shift)
+  drawer.zoneTitle:ClearAllPoints()
+  drawer.zoneTitle:SetPoint("CENTER", drawer.frontCard, "TOP", 0, FRONT_TITLE_CENTER - Gap("title") + shift)
+end
+
 local function SetFrontLines(drawer, front, capture, route, faction, now)
   local forward, rear = front:Targets(route, now)
   local side = faction or route.advancing
@@ -186,9 +224,14 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
   SetText(drawer.objective, side == "A" and "ALLIANCE OBJECTIVE" or side == "H" and "HORDE OBJECTIVE" or "Objective")
   if drawer.zoneText ~= zone then
     drawer.zoneText = zone
-    local width = Skin():SetGoldTitle(drawer.zoneTitle, zone or "", FRONT_TITLE_SIZE)
+    local size = WF.Locale and WF.Locale:Get() == "zhCN" and FRONT_TITLE_SIZE_ZH or FRONT_TITLE_SIZE
+    if not Window.host then
+      drawer.zoneTitle:ClearAllPoints()
+      drawer.zoneTitle:SetPoint("TOP", drawer.frontCard, "TOP", 0, FRONT_TITLE_CENTER + size / 2)
+    end
+    local width = Skin():SetGoldTitle(drawer.zoneTitle, zone or "", size)
     local room = drawer.frontCard:GetWidth() - 24
-    if width > room then Skin():SetGoldTitle(drawer.zoneTitle, nil, FRONT_TITLE_SIZE * room / width) end
+    if width > room then Skin():SetGoldTitle(drawer.zoneTitle, nil, size * room / width) end
   end
   Show(drawer.zoneTitle, zone ~= nil)
   SetText(drawer.owner, status)
@@ -210,6 +253,13 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
   end
   local defending = level >= 1 and threatId ~= nil
   for _, region in pairs(drawer.defend) do Show(region, defending) end
+  if Window.host then
+    local shift = CardTextShift(drawer, defending)
+    if drawer.cardShift ~= shift then
+      drawer.cardShift = shift
+      PlaceCardText(drawer)
+    end
+  end
   return level, threatId, attackId
 end
 
@@ -220,10 +270,7 @@ local function SetFrontBackdrop(drawer, mapKey)
   local path = mapID and FRONT_ZONE_TEXTURES[mapID]
   if drawer.frontBackdropPath == path then return end
   drawer.frontBackdropPath = path
-  if path then
-    drawer.frontBackdrop:SetTexture(path)
-    drawer.frontBackdrop:SetTexCoord(0, 1, 0, 1)
-  end
+  if path then drawer.frontBackdrop:SetTexture(path) end
   Show(drawer.frontBackdrop, path ~= nil)
   for _, part in pairs(drawer.frontCardSkin) do Show(part, path == nil) end
 end
@@ -328,9 +375,9 @@ local function SetSiegeLayout(drawer, ringed)
   drawer.ringed = ringed
   local x = ringed and SIEGE_TEXT_X or 48
   Place(drawer.targetName, drawer.siege, x, -27)
-  Place(drawer.targetOwner, drawer.siege, x, -45)
-  SetRoom(drawer.targetName, 216 - x)
-  SetRoom(drawer.targetOwner, 216 - x)
+  Place(drawer.targetOwner, drawer.siege, x, -45 - Gap("target"))
+  SetRoom(drawer.targetName, 216 + Extra() - x)
+  SetRoom(drawer.targetOwner, 216 + Extra() - x)
 end
 
 local function SetOutpostRow(drawer, capture, target, side, now)
@@ -347,7 +394,7 @@ local function SetOutpostRow(drawer, capture, target, side, now)
     Show(tower, id ~= nil)
     if id then
       if row.count ~= count then
-        local centre = OUTPOST_ROW_W / 2 + (index - (count + 1) / 2) * OUTPOST_GAP
+        local centre = RowW() / 2 + (index - (count + 1) / 2) * TowerGap()
         Place(tower, row, math.floor(centre - OUTPOST_W / 2 + 0.5), OUTPOST_TOWER_Y)
       end
       local owner = (capture:SiegeOwner(id, now)) or "N"
@@ -366,9 +413,9 @@ local function SetOutpostRow(drawer, capture, target, side, now)
   end
   if row.count ~= count then
     -- The rail joins the first and last tower centres; the towers cover it.
-    local span = (count - 1) * OUTPOST_GAP
+    local span = (count - 1) * TowerGap()
     row.rail:SetWidth(math.max(1, span))
-    Place(row.rail, row, math.floor((OUTPOST_ROW_W - span) / 2 + 0.5),
+    Place(row.rail, row, math.floor((RowW() - span) / 2 + 0.5),
       OUTPOST_TOWER_Y - math.floor((OUTPOST_H - OUTPOST_RAIL_H) / 2))
     Show(row.rail, count > 1)
   end
@@ -377,18 +424,18 @@ local function SetOutpostRow(drawer, capture, target, side, now)
   local previous = row.label.value
   SetText(row.label, title)
   if row.label.value ~= previous or not row.labelWidth then
-    local room = OUTPOST_ROW_W - 2 * (OUTPOST_DIVIDER_INSET + OUTPOST_DIVIDER_MIN)
+    local room = RowW() - 2 * (OUTPOST_DIVIDER_INSET + OUTPOST_DIVIDER_MIN)
     FitText(row.label, title, room)
     local titleWidth = math.min(room, math.ceil(WF.Text.WidthOf(row.label) + 6))
     local dividerWidth = math.max(OUTPOST_DIVIDER_MIN,
-      math.floor((OUTPOST_ROW_W - 2 * OUTPOST_DIVIDER_INSET - titleWidth) / 2))
+      math.floor((RowW() - 2 * OUTPOST_DIVIDER_INSET - titleWidth) / 2))
     row.label:SetWidth(titleWidth)
-    Place(row.label, row, math.floor((OUTPOST_ROW_W - titleWidth) / 2 + 0.5), 0)
+    Place(row.label, row, math.floor((RowW() - titleWidth) / 2 + 0.5), 0)
     for side = 1, 2 do
       local line = row.dividers[side]
       line:SetWidth(dividerWidth)
       Place(line, row, side == 1 and OUTPOST_DIVIDER_INSET
-        or OUTPOST_ROW_W - OUTPOST_DIVIDER_INSET - dividerWidth, -5)
+        or RowW() - OUTPOST_DIVIDER_INSET - dividerWidth, -5)
     end
     row.labelWidth = titleWidth
   end
@@ -417,7 +464,7 @@ local function SetGoalText(text, hover, value)
   if text.goalValue == value then return end
   text.goalValue = value
   SetText(text, value)
-  hover.fullText = WF.Text.Width(WF.Text.TemplateOf(text), text.value) > GOAL_TEXT_WIDTH and value or nil
+  hover.fullText = WF.Text.Width(WF.Text.TemplateOf(text), text.value) > GOAL_TEXT_WIDTH + Extra() and value or nil
 end
 
 local function GoalTextTooltip(self)
@@ -479,57 +526,67 @@ end
 function Window:BuildFrontDrawer()
   if FrontDrawer.frame then return FrontDrawer.frame end
   local create = GetGlobal("CreateFrame")
-  local clip = create("ScrollFrame", NAME .. "FrontDrawerClip", self.frame)
-  clip:SetWidth(DRAWER_WIDTH)
-  clip:SetHeight(DRAWER_HEIGHT)
-  -- Anchor: Window:PlaceDrawers.
-  clip:SetFrameLevel((self.frame:GetFrameLevel() or 0) + 2)
-
-  local scroll = create("Frame", NAME .. "FrontDrawerScroll", clip)
-  scroll:SetWidth(DRAWER_WIDTH * 2)
-  scroll:SetHeight(DRAWER_HEIGHT)
-  clip:SetScrollChild(scroll)
-
-  local drawer = create("Frame", NAME .. "FrontDrawer", scroll)
-  drawer:SetWidth(DRAWER_WIDTH)
-  drawer:SetHeight(DRAWER_HEIGHT)
-  drawer:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
+  local clip, scroll, drawer
+  if self.host then
+    drawer = NewFrame(Mobile.drawers, DRAWER_WIDTH + Extra(), DRAWER_HEIGHT)
+    drawer.wfMobile = nil
+    drawer:SetFrameLevel(self.frame:GetFrameLevel() + 30)
+    drawer:EnableMouse(true)
+    clip, scroll = drawer, drawer
+  else
+    clip = create("ScrollFrame", NAME .. "FrontDrawerClip", self.frame)
+    clip:SetWidth(DRAWER_WIDTH)
+    clip:SetHeight(DRAWER_HEIGHT)
+    clip:SetFrameLevel((self.frame:GetFrameLevel() or 0) + 2)
+    scroll = create("Frame", NAME .. "FrontDrawerScroll", clip)
+    scroll:SetWidth(DRAWER_WIDTH * 2)
+    scroll:SetHeight(DRAWER_HEIGHT)
+    clip:SetScrollChild(scroll)
+    drawer = create("Frame", NAME .. "FrontDrawer", scroll)
+    drawer:SetWidth(DRAWER_WIDTH)
+    drawer:SetHeight(DRAWER_HEIGHT)
+    drawer:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
+  end
   FrontDrawer.frame, FrontDrawer.clip, FrontDrawer.scroll = drawer, clip, scroll
 
-  local tabWidth = math.floor(DRAWER_WIDTH / 2)
+  local width = DRAWER_WIDTH + Extra()
+  local tabWidth = math.floor(width / 2)
   FrontDrawer.tabs = {}
   for index = 1, #DRAWER_ROUTES do
     local spec = DRAWER_ROUTES[index]
-    local button = Skin():Button(drawer, "tab", tabWidth, 28, function(b) Window:SelectFrontRoute(b.routeId) end,
-      NAME .. "FrontTab" .. index)
+    local button = Skin():Button(drawer, "tab", tabWidth, ROUTE_TAB_HEIGHT,
+      function(b) Window:SelectFrontRoute(b.routeId) end, NAME .. "FrontTab" .. index)
     button.routeId = spec.id
     Place(button, drawer, (index - 1) * tabWidth, 0)
+    if self.host then button:SetHitRectInsets(0, 0, -8, -8) end
     Skin():SetButton(button, spec.label, true, spec.id == FrontDrawer.routeId)
     FrontDrawer.tabs[index] = button
   end
 
-  local body = Skin():Panel(drawer, "Active Front", DRAWER_WIDTH, DRAWER_HEIGHT - 28)
-  Place(body, drawer, 0, -28)
-  FrontDrawer.body = body
-
-  -- Header title: centred gold letters, smaller than the zone name, in place of the left-aligned text.
+  -- The mobile child panel can lose its BACKGROUND textures (rendering.background_layer_child_frame_not_drawn).
+  local body = Skin():Panel(drawer, "Active Front", width, DRAWER_HEIGHT - ROUTE_TAB_HEIGHT,
+    self.host and "ARTWORK" or "BACKGROUND")
+  Place(body, drawer, 0, -ROUTE_TAB_HEIGHT)
   local headerStrip = body.title:GetParent()
   body.title:SetText("")
   FrontDrawer.headerTitle = Skin():GoldTitle(headerStrip, "Active Front", FRONT_HEADER_TITLE_SIZE, "OVERLAY")
   FrontDrawer.headerTitle:SetPoint("CENTER", headerStrip, "CENTER", 0, 0)
+  FrontDrawer.body = body
 
-  -- ARTWORK: on BACKGROUND it shares the panel's own layer, where the draw order is undefined.
-  FrontDrawer.frontBackdrop = Skin():Icon(body, nil, DRAWER_WIDTH - 20, FRONT_ZONE_BACKDROP_HEIGHT, "ARTWORK")
+  -- Keep the panorama above the panel fill on both clients.
+  local cardHeight = CardHeight()
+  FrontDrawer.frontBackdrop = Skin():Icon(body, nil, width - 20, cardHeight,
+    self.host and "OVERLAY" or "ARTWORK")
   Place(FrontDrawer.frontBackdrop, body, 10, -(28 + FRONT_CARD_DROP))
   FrontDrawer.frontBackdrop:Hide()
 
   -- Front card at the panorama's full height (dark panel for a zone without one):
   -- your banner over its top edge, "<FACTION> OBJECTIVE" between thin dividers,
   -- the zone in gold letters, its owner between diamond dividers, then Defend.
-  local frontCard = NewFrame(body, DRAWER_WIDTH - 20, FRONT_ZONE_BACKDROP_HEIGHT)
+  local frontCard = NewFrame(body, width - 20, cardHeight)
   Place(frontCard, body, 10, -(28 + FRONT_CARD_DROP))
-  FrontDrawer.frontCardSkin = Skin():Slice9(frontCard, "panel", 0.18, "BACKGROUND")
   FrontDrawer.frontCard = frontCard
+  FrontDrawer.frontCardSkin = Skin():Slice9(frontCard, "panel", 0.18, "BACKGROUND")
   -- A child frame draws above the panel's header strip, which the banner overlaps.
   local banner = NewFrame(frontCard, FRONT_FLAG_WIDTH, 60)
   banner:SetPoint("TOP", frontCard, "TOP", 0, 12)
@@ -552,69 +609,74 @@ function Window:BuildFrontDrawer()
     return texture
   end
   -- No width: the line sizes to its text, so the dividers follow it.
-  FrontDrawer.objective = Skin():Text(frontCard, "GameFontHighlight", "CENTER")
+  FrontDrawer.objective = Skin():Text(frontCard, "GameFontHighlight", "CENTER", nil, true)
   FrontDrawer.objective:SetPoint("TOP", frontCard, "TOP", 0, -32)
   Divider(DIVIDER_LINE, 32, 2, FrontDrawer.objective, "LEFT", 6, true)
   Divider(DIVIDER_LINE, 32, 2, FrontDrawer.objective, "RIGHT", 6, false)
   FrontDrawer.zoneTitle = Skin():GoldTitle(frontCard, "", FRONT_TITLE_SIZE, "OVERLAY")
-  FrontDrawer.zoneTitle:SetPoint("TOP", frontCard, "TOP", 0, -50)
-  FrontDrawer.owner = Skin():Text(frontCard, "GameFontNormal", "CENTER")
-  FrontDrawer.owner:SetPoint("TOP", frontCard, "TOP", 0, -75)
+  FrontDrawer.zoneTitle:SetPoint("TOP", frontCard, "TOP", 0, -50 - Gap("title"))
+  FrontDrawer.owner = Skin():Text(frontCard, "GameFontNormal", "CENTER", nil, true)
+  FrontDrawer.owner:SetPoint("TOP", frontCard, "TOP", 0, -75 - Gap("owner"))
   -- Both kinds of divider: thick end (diamond) beside the text, tip outward.
   Divider(DIVIDER_DIAMOND, 30, 6, FrontDrawer.owner, "LEFT", 8, true)
   Divider(DIVIDER_DIAMOND, 30, 6, FrontDrawer.owner, "RIGHT", 8, false)
   FrontDrawer.defend = {}
   FrontDrawer.defend.icon = Skin():Icon(frontCard, "icon.shield", 16, 16)
-  Place(FrontDrawer.defend.icon, frontCard, 12, -88)
-  FrontDrawer.defend.name = NewText(frontCard, "GameFontNormalSmall", 32, -89, 170)
-  FrontDrawer.defend.status = NewText(frontCard, "GameFontHighlightSmall", 202, -89, frontCard:GetWidth() - 214, "RIGHT")
+  Place(FrontDrawer.defend.icon, frontCard, 12, -88 - Gap("card"))
+  FrontDrawer.defend.name = NewText(frontCard, "GameFontNormalSmall", 32, -89 - Gap("card"), 170)
+  FrontDrawer.defend.status = NewText(frontCard, "GameFontHighlightSmall", 202 + Extra(), -89 - Gap("card"),
+    frontCard:GetWidth() - 214, "RIGHT")
 
-  local stripTop = -FRONT_SIEGE_TOP
+  local stripTop = -SiegeTop()
   -- One strip: victory goal on the left, allied players present on the right.
-  local outcome = NewFrame(body, DRAWER_WIDTH - 20, GOAL_STRIP_HEIGHT)
+  local outcome = NewFrame(body, width - 20, GOAL_STRIP_HEIGHT + Gap("strip"))
+  local dividerX, goalWidth = GOAL_DIVIDER_X + Extra(), GOAL_TEXT_WIDTH + Extra()
   -- FrontObjectiveFrame.tga (512 × 73, tools/build_front_objective_frame.py): cropped to the frame, so it
   -- fills the strip; the divider is a separate texture placed here at GOAL_DIVIDER_X.
-  local frame = outcome:CreateTexture(nil, "BORDER")
-  frame:SetTexture(GOAL_FRAME_TEXTURE)
-  frame:SetAllPoints(outcome)
+  local goalFrame = outcome:CreateTexture(nil, "BORDER")
+  goalFrame:SetTexture(GOAL_FRAME_TEXTURE)
+  goalFrame:SetAllPoints(outcome)
   local divider = outcome:CreateTexture(nil, "ARTWORK")
   divider:SetTexture(GOAL_DIVIDER_TEXTURE)
   divider:SetWidth(GOAL_DIVIDER_W)
   divider:SetHeight(GOAL_DIVIDER_H)
-  divider:SetPoint("CENTER", outcome, "LEFT", GOAL_DIVIDER_X, 0)
+  divider:SetPoint("CENTER", outcome, "LEFT", dividerX, 0)
   FrontDrawer.outcomeFrame = outcome
   FrontDrawer.outcomeIcon = Skin():Icon(outcome, "icon.swords", 28, 28)
-  Place(FrontDrawer.outcomeIcon, outcome, 10, -9)
-  FrontDrawer.outcomeLabel = NewText(outcome, "GameFontNormalSmall", 46, -10, GOAL_TEXT_WIDTH)
+  Place(FrontDrawer.outcomeIcon, outcome, 10, -9 - Gap("strip") / 2)
+  FrontDrawer.outcomeLabel = NewText(outcome, "GameFontNormalSmall", 46, -10 - Gap("stripGap") / 2, goalWidth)
   SetText(FrontDrawer.outcomeLabel, "VICTORY GOAL")
-  FrontDrawer.outcome = NewText(outcome, "GameFontHighlight", 46, -22, GOAL_TEXT_WIDTH)
-  FrontDrawer.outcomeHover = NewFrame(outcome, GOAL_TEXT_WIDTH, 14)
-  Place(FrontDrawer.outcomeHover, outcome, 46, -22)
+  local goalY = -22 - Gap("strip") * 0.7
+  FrontDrawer.outcome = NewText(outcome, "GameFontHighlight", 46, goalY, goalWidth)
+  FrontDrawer.outcomeHover = NewFrame(outcome, goalWidth, 14)
+  Place(FrontDrawer.outcomeHover, outcome, 46, goalY)
   FrontDrawer.outcomeHover:EnableMouse(true)
   FrontDrawer.outcomeHover:SetScript("OnEnter", GoalTextTooltip)
   FrontDrawer.outcomeHover:SetScript("OnLeave", function() GameTooltip:Hide() end)
   FrontDrawer.playerIcon = Skin():Icon(outcome, "icon.unitsize", 24, 19)
-  Place(FrontDrawer.playerIcon, outcome, GOAL_DIVIDER_X + 17, -14)
-  FrontDrawer.playersCount = NewText(outcome, "GameFontHighlightLarge", GOAL_DIVIDER_X + 47, -10, GOAL_PLAYERS_WIDTH, "CENTER")
-  FrontDrawer.playersLabel = NewText(outcome, "GameFontHighlight", GOAL_DIVIDER_X + 47, -25, GOAL_PLAYERS_WIDTH, "CENTER")
+  Place(FrontDrawer.playerIcon, outcome, dividerX + 17, -14 - Gap("strip") / 2)
+  FrontDrawer.playersCount = NewText(outcome, "GameFontHighlightLarge", dividerX + 47, -10 - Gap("stripGap") / 2,
+    GOAL_PLAYERS_WIDTH, "CENTER")
+  FrontDrawer.playersLabel = NewText(outcome, "GameFontHighlight", dividerX + 47, -25 - Gap("strip"),
+    GOAL_PLAYERS_WIDTH, "CENTER")
 
   -- Its height follows its content (RefreshFrontDrawer); the victory goal strip and the bars below follow it.
-  local siege = Skin():Panel(body, "Your objective", DRAWER_WIDTH - 20, 172)
+  local siege = Skin():Panel(body, "Your objective", width - 20, 172)
   Place(siege, body, 10, stripTop)
   FrontDrawer.siege = siege
   outcome:ClearAllPoints()
-  outcome:SetPoint("TOPLEFT", siege, "BOTTOMLEFT", 0, -8)
+  outcome:SetPoint("TOPLEFT", siege, "BOTTOMLEFT", 0, -8 - Gap("stripGap"))
   siege.title:SetText("")
   FrontDrawer.siegeTitle = Skin():GoldTitle(siege.title:GetParent(), "Your objective", FRONT_HEADER_TITLE_SIZE, "OVERLAY")
   FrontDrawer.siegeTitle:SetPoint("CENTER", siege.title:GetParent(), "CENTER", 0, 0)
   FrontDrawer.targetIcon = Skin():Icon(siege, nil, 34, 34)
   Place(FrontDrawer.targetIcon, siege, 8, -27)
-  FrontDrawer.targetName = NewText(siege, "GameFontNormal", 48, -27, 168)
-  FrontDrawer.targetOwner = NewText(siege, "GameFontHighlightSmall", 48, -45, 168)
+  FrontDrawer.targetName = NewText(siege, "GameFontNormal", 48, -27, 168 + Extra())
+  FrontDrawer.targetOwner = NewText(siege, "GameFontHighlightSmall", 48, -45 - Gap("target"), 168 + Extra())
   FrontDrawer.clockIcon = Skin():Icon(siege, "icon.hourglass", 20, 24)
-  Place(FrontDrawer.clockIcon, siege, 226, -30)
+  Place(FrontDrawer.clockIcon, siege, 226 + Extra(), -30)
   -- Leave room for the inactive "Not started" status; active countdowns remain right-aligned beside the hourglass.
-  FrontDrawer.clock = NewText(siege, "GameFontNormal", 212, -34, 98, "RIGHT")
+  FrontDrawer.clock = NewText(siege, "GameFontNormal", 212 + Extra(), -34, 98, "RIGHT")
   -- While a siege runs, the target sits in a ring of the map's capture-band
   -- art that empties with the time left, in the attacker's colour.
   local ring = NewFrame(siege, SIEGE_RING_SIZE, SIEGE_RING_SIZE)
@@ -628,7 +690,7 @@ function Window:BuildFrontDrawer()
   ring:Hide()
   FrontDrawer.ring = ring
   FrontDrawer.goldClock = Skin():GoldTitle(siege, "", SIEGE_CLOCK_SIZE, "OVERLAY")
-  FrontDrawer.goldClock:SetPoint("RIGHT", siege, "TOPLEFT", SIEGE_CLOCK_RIGHT, SIEGE_RING_Y - SIEGE_RING_SIZE / 2)
+  FrontDrawer.goldClock:SetPoint("RIGHT", siege, "TOPLEFT", SIEGE_CLOCK_RIGHT + Extra(), SIEGE_RING_Y - SIEGE_RING_SIZE / 2)
   FrontDrawer.goldClock:Hide()
   FrontDrawer.checks = {}
   for index = 1, 3 do
@@ -643,17 +705,17 @@ function Window:BuildFrontDrawer()
   Window.WatchHover(siege, FrontDrawer.checks)
 
   -- Outpost medallions on their rail, between the objective and its checklist.
-  local outposts = NewFrame(siege, OUTPOST_ROW_W, OUTPOST_H - OUTPOST_TOWER_Y)
-  Place(outposts, siege, 8, OUTPOST_ROW_TOP)
-  local titleRoom = OUTPOST_ROW_W - 2 * (OUTPOST_DIVIDER_INSET + OUTPOST_DIVIDER_MIN)
-  local titleLeft = (OUTPOST_ROW_W - titleRoom) / 2
+  local outposts = NewFrame(siege, RowW(), OUTPOST_H - OUTPOST_TOWER_Y)
+  Place(outposts, siege, 8, OUTPOST_ROW_TOP - Gap("outposts"))
+  local titleRoom = RowW() - 2 * (OUTPOST_DIVIDER_INSET + OUTPOST_DIVIDER_MIN)
+  local titleLeft = (RowW() - titleRoom) / 2
   outposts.label = NewText(outposts, "GameFontHighlight", titleLeft, 0, titleRoom, "CENTER")
   outposts.dividers = {}
   for side = 1, 2 do
     local line = Skin():Icon(outposts, nil, OUTPOST_DIVIDER_MIN, 3, "BORDER")
     SetOutpostArt(line, "divider", nil, side == 2)
     Place(line, outposts, side == 1 and OUTPOST_DIVIDER_INSET
-      or OUTPOST_ROW_W - OUTPOST_DIVIDER_INSET - OUTPOST_DIVIDER_MIN, -5)
+      or RowW() - OUTPOST_DIVIDER_INSET - OUTPOST_DIVIDER_MIN, -5)
     outposts.dividers[side] = line
   end
   outposts.rail = Skin():Icon(outposts, nil, 1, OUTPOST_RAIL_H, "BORDER")
@@ -676,25 +738,28 @@ function Window:BuildFrontDrawer()
   -- The Garrison row hangs under the objective panel (the Outpost towers already show capture progress).
   local function Below(region, x, y)
     region:ClearAllPoints()
-    region:SetPoint("TOPLEFT", siege, "BOTTOMLEFT", x, y - GOAL_STRIP_HEIGHT - 8)
+    region:SetPoint("TOPLEFT", siege, "BOTTOMLEFT", x, y - GOAL_STRIP_HEIGHT - Gap("strip") - 8 - Gap("stripGap"))
   end
   FrontDrawer.garrisonLabel = NewText(body, "GameFontHighlightSmall", 0, 0, 70)
   Below(FrontDrawer.garrisonLabel, 2, -12)
-  FrontDrawer.garrisonBar = Skin():Bar(body, 190, 16, "gold")
+  FrontDrawer.garrisonBar = Skin():Bar(body, 190 + Extra(), 16, "gold")
   Below(FrontDrawer.garrisonBar, 70, -11)
   FrontDrawer.garrisonValue = NewText(body, "GameFontHighlightSmall", 0, 0, 55, "RIGHT")
-  Below(FrontDrawer.garrisonValue, 265, -12)
-  FrontDrawer.garrisonDetail = NewText(body, "GameFontHighlightSmall", 0, 0, 250)
-  Below(FrontDrawer.garrisonDetail, 70, -30)
+  Below(FrontDrawer.garrisonValue, 265 + Extra(), -12)
+  FrontDrawer.garrisonDetail = NewText(body, "GameFontHighlightSmall", 0, 0, 250 + Extra())
+  Below(FrontDrawer.garrisonDetail, 70, -30 - Gap("check"))
 
-  -- The Synchronization handle stood on end (same dark face, turned).
-  local toggle = Window.NewHandle(self.frame, true, function() Window:ToggleFrontDrawer() end,
-    NAME .. "FrontDrawerToggle", "ANCHOR_LEFT",
-    function() return FrontDrawer.target > 0 and "Close Active Front" or "Open Active Front" end)
-  toggle:SetPoint("RIGHT", self.frame, "RIGHT", 8, 0)
-  self.frontToggle = toggle
-
-  clip:UpdateScrollChildRect()
+  local click = function() Window:ToggleFrontDrawer() end
+  if self.host then
+    self.frontToggle = Mobile.Handle(true, click, NAME .. "FrontDrawerToggle")
+    drawer.close = Mobile.Handle(true, click, NAME .. "FrontDrawerClose", drawer)
+  else
+    local toggle = Window.NewHandle(self.frame, true, click, NAME .. "FrontDrawerToggle", "ANCHOR_LEFT",
+      function() return FrontDrawer.target > 0 and "Close Active Front" or "Open Active Front" end)
+    toggle:SetPoint("RIGHT", self.frame, "RIGHT", 8, 0)
+    self.frontToggle = toggle
+    clip:UpdateScrollChildRect()
+  end
   self:SnapFrontDrawer(FrontDrawer.position)
   return drawer
 end
@@ -721,6 +786,87 @@ function Window:PickPlayerFrontRoute()
   return true
 end
 
+-- A closed drawer is hidden. The Active Front drawer plays its slide with the
+-- scroll offset (the client limits a sideways offset to a range it knows after
+-- the first layout). The Synchronization drawer never scrolls: its panel is
+-- re-anchored inside the clip, so the slide cannot depend on a scroll range.
+local function ScrollDrawer(drawer, horizontal)
+  if Window.host then return Mobile.PlaceDrawer(drawer, horizontal) end
+  local open = drawer.position > 0 or drawer.target > 0
+  Show(drawer.clip, open)
+  if not open then return end
+  if horizontal then drawer.clip:SetHorizontalScroll(DRAWER_WIDTH * (1 - drawer.position))
+  else Place(drawer.panel, drawer.scroll, 0, SyncDrawer.HEIGHT * (1 - drawer.position)) end
+end
+
+-- The scaled parent of the window on mobile, nil on desktop. It draws nothing:
+-- a scaled frame's own textures and its texts come out at different sizes on
+-- this client (frames.root_scale_reaches_textures_not_text), so the scale sits
+-- one level above everything the window draws.
+function Window:MobileHost()
+  if self.host or not (WF.Compat and WF.Compat.IsMobile and WF.Compat.IsMobile()) then return self.host end
+  local create, screen = GetGlobal("CreateFrame"), GetGlobal("UIParent")
+  local host = create("Frame", NAME .. "Host", screen)
+  host:SetWidth(1)
+  host:SetHeight(1)
+  host:SetPoint("CENTER", screen, "CENTER", 0, 0)
+  self.host = host
+  self:FitMobile()
+  return host
+end
+
+-- Desktop: the same textureless parent carries the interface scale, and the
+-- window keeps its own scale at 1 (frames.scaled_textureless_parent_scales_child_window,
+-- measured on Android only). The window anchors to it, so a drag moves the
+-- window and the scale grows it about its own anchor.
+function Window:ScaleHost()
+  if self.scaleHost or self.host then return self.scaleHost end
+  local create, screen = GetGlobal("CreateFrame"), GetGlobal("UIParent")
+  if type(create) ~= "function" or not screen then return nil end
+  local ok, host = pcall(create, "Frame", NAME .. "ScaleHost", screen)
+  if not ok or not host then return nil end
+  host:SetWidth(1)
+  host:SetHeight(1)
+  host:SetPoint("CENTER", screen, "CENTER", 0, 0)
+  self.scaleHost = host
+  self:ApplyScale()
+  return host
+end
+
+function Window:ApplyScale()
+  local host = self.scaleHost
+  if not host then return end
+  local scale = WF.Preferences and WF.Preferences:Get("interfaceScale") or 1
+  if host.fit ~= scale then
+    host.fit = scale
+    host:SetScale(scale)
+  end
+end
+
+function Window:FitMobile()
+  local host, screen = self.host, GetGlobal("UIParent")
+  if not host then return end
+  -- UIParent's edge span is the space anchors use under a UI scale
+  -- (frames.ui_scale_frame_anchor_space_ratio).
+  local left, right, top, bottom = screen:GetLeft(), screen:GetRight(), screen:GetTop(), screen:GetBottom()
+  local width = left and right and right - left or screen:GetWidth()
+  local height = top and bottom and top - bottom or screen:GetHeight()
+  if not width or not height or width <= 0 or height <= 0 then return end
+  local scale = math.min(width / 1500, height / 941) / Mobile.unit
+  if host.fit ~= scale then
+    host.fit = scale
+    host:SetScale(scale)
+  end
+  local span, tall = width / scale, height / scale
+  Mobile.height = tall
+  Mobile.width, Mobile.content = span, span - Mobile.left - Mobile.right
+  if self.frame and (self.frame:GetWidth() ~= span or self.frame:GetHeight() ~= tall) then
+    self.frame:SetWidth(span)
+    self.frame:SetHeight(tall)
+    Mobile.Resize()
+  end
+end
+
 function Window:ToggleFrontDrawer()
   if not FrontDrawer.clip then return false end
   FrontDrawer.target = FrontDrawer.target > 0 and 0 or 1
@@ -744,16 +890,6 @@ end
 -- The handle's arrow points where a click moves the drawer: left to close, right to open.
 function Window:UpdateFrontToggleIcon()
   Window.SetChevron(self.frontToggle, FrontDrawer.target > 0 and "left" or "right")
-end
-
--- A closed drawer is hidden: its scroll offset only plays the slide, and the
--- client limits a sideways offset to a range it knows after the first layout.
-local function ScrollDrawer(drawer, horizontal)
-  local open = drawer.position > 0 or drawer.target > 0
-  Show(drawer.clip, open)
-  if not open then return end
-  if horizontal then drawer.clip:SetHorizontalScroll(DRAWER_WIDTH * (1 - drawer.position))
-  else drawer.clip:SetVerticalScroll(SyncDrawer.HEIGHT * (1 - drawer.position)) end
 end
 
 -- Places the drawer at once (0 closed, 1 open), stopping any animation.
@@ -801,23 +937,31 @@ function Window:AnimateFrontDrawer(elapsed)
 end
 
 -- Synchronization drawer: the same clip as the Active Front drawer, turned
--- downward. The scroll child is twice the drawer's height with the panel on
--- top; a vertical scroll of HEIGHT shows the empty half (closed), 0 the panel.
+-- downward. The scroll child is the drawer's height and stays unscrolled; the
+-- panel sits HEIGHT above it when closed (clipped away) and at 0 when open.
 function Window:BuildSyncDrawer()
   if SyncDrawer.clip then return SyncDrawer.clip end
+  if self.host then
+    local clip = NewFrame(Mobile.drawers, Mobile.drawerSpan, SyncDrawer.HEIGHT)
+    clip:SetFrameLevel(self.frame:GetFrameLevel() + 55)
+    SyncDrawer.clip, SyncDrawer.scroll = clip, clip
+    SyncDrawer.panel = Mobile.SyncPanel(clip)
+    self.syncToggle = Mobile.Handle(false, function() Window:ToggleSyncDrawer() end, NAME .. "SyncDrawerToggle")
+    self:SnapSyncDrawer(0)
+    return clip
+  end
   local create = GetGlobal("CreateFrame")
   local height = SyncDrawer.HEIGHT
   local clip = create("ScrollFrame", NAME .. "SyncDrawerClip", self.frame)
   clip:SetWidth(CONTENT_WIDTH)
   clip:SetHeight(height)
-  -- Anchor: Window:PlaceDrawers.
   clip:SetFrameLevel((self.frame:GetFrameLevel() or 0) + 2)
   local scroll = create("Frame", NAME .. "SyncDrawerScroll", clip)
   scroll:SetWidth(CONTENT_WIDTH)
-  scroll:SetHeight(height * 2)
+  scroll:SetHeight(height)
   clip:SetScrollChild(scroll)
   SyncDrawer.clip, SyncDrawer.scroll = clip, scroll
-  SyncDrawer:BuildPanel(scroll)
+  SyncDrawer.panel = SyncDrawer:BuildPanel(scroll)
 
   local toggle = Window.NewHandle(self.frame, false, function() Window:ToggleSyncDrawer() end,
     NAME .. "SyncDrawerToggle", "ANCHOR_TOP",
@@ -825,7 +969,6 @@ function Window:BuildSyncDrawer()
   toggle:SetPoint("BOTTOM", self.frame, "BOTTOM", 0, -6)
   self.syncToggle = toggle
 
-  clip:UpdateScrollChildRect()
   self:SnapSyncDrawer(SyncDrawer.position)
   return clip
 end
@@ -851,7 +994,7 @@ end
 
 -- The chevron points where a click moves the drawer: down to open, up to close.
 function Window:UpdateSyncToggleIcon()
-  Window.SetChevron(self.syncToggle, SyncDrawer.target > 0 and "up" or "down")
+  Window.SetChevron(self.syncToggle, (SyncDrawer.target > 0) == (self.host == nil) and "up" or "down")
 end
 
 function Window:SnapSyncDrawer(position)
@@ -878,6 +1021,11 @@ end
 -- the Synchronization drawer hangs over the bottom border's 10 transparent
 -- rows (× 0.3 = 3 frame units).
 function Window:PlaceDrawers()
+  if self.host then
+    Mobile.PlaceDrawer(FrontDrawer, true)
+    Mobile.PlaceDrawer(SyncDrawer, false)
+    return
+  end
   local frame, front, sync = self.frame, FrontDrawer.clip, SyncDrawer.clip
   if front then
     front:ClearAllPoints()
@@ -958,7 +1106,8 @@ function Window:RefreshFrontDrawer(now)
   -- The medallions replace the "every Outpost held" check; the siege line
   -- repeats the countdown above, so both leave the checklist with them.
   local medallions = SetOutpostRow(FrontDrawer, capture, target, side, now)
-  local checkTop, checkSlots = medallions and -(OUTPOST_ROW_BOTTOM + 5) or -68, medallions and 1 or 3
+  local checkTop, checkSlots = medallions and -(OUTPOST_ROW_BOTTOM + Gap("outposts") + 5 + Gap("check"))
+    or -68 - Gap("target"), medallions and 1 or 3
   if FrontDrawer.checkTop ~= checkTop then
     FrontDrawer.checkTop = checkTop
     for index = 1, 3 do
@@ -982,7 +1131,7 @@ function Window:RefreshFrontDrawer(now)
   for index = shown + 1, 3 do FrontDrawer.checks[index]:Hide() end
   -- Fit the panel: last check row, else the towers, else the objective line.
   local bottom = shown > 0 and (-checkTop + (shown - 1) * 23 + 20)
-    or (medallions and OUTPOST_ROW_BOTTOM) or 61
+    or (medallions and OUTPOST_ROW_BOTTOM + Gap("outposts")) or 61 + Gap("target")
   if FrontDrawer.siegeHeight ~= bottom + 7 then
     FrontDrawer.siegeHeight = bottom + 7
     FrontDrawer.siege:SetHeight(bottom + 7)
@@ -1005,14 +1154,19 @@ function Window:RefreshFrontDrawer(now)
         .. " (" .. outposts .. " held)"))
   end
   -- Fit the drawer: objective panel, victory goal strip, then the Garrison rows when shown.
-  local bodyHeight = FRONT_SIEGE_TOP + FrontDrawer.siegeHeight + 8 + GOAL_STRIP_HEIGHT
-    + (defended and FRONT_GARRISON_H or 0) + FRONT_BODY_PAD
+  local bodyHeight = SiegeTop() + FrontDrawer.siegeHeight + 8 + Gap("stripGap")
+    + GOAL_STRIP_HEIGHT + Gap("strip") + (defended and FRONT_GARRISON_H + Gap("check") or 0) + FRONT_BODY_PAD
   if FrontDrawer.bodyHeight ~= bodyHeight then
     FrontDrawer.bodyHeight = bodyHeight
     FrontDrawer.body:SetHeight(bodyHeight)
-    FrontDrawer.frame:SetHeight(bodyHeight + 28)
-    FrontDrawer.scroll:SetHeight(bodyHeight + 28)
-    FrontDrawer.clip:SetHeight(bodyHeight + 28)
+    local height = bodyHeight + ROUTE_TAB_HEIGHT
+    FrontDrawer.frame:SetHeight(height)
+    if self.host then
+      Mobile.PlaceDrawer(FrontDrawer, true)
+    else
+      FrontDrawer.scroll:SetHeight(height)
+      FrontDrawer.clip:SetHeight(height)
+    end
   end
   SetGoalText(FrontDrawer.outcome, FrontDrawer.outcomeHover,
     (preview and preview.goal)

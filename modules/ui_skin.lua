@@ -12,7 +12,7 @@ WF.Skin = Skin
 local COLORS = {
   H = { 0.90, 0.25, 0.20 }, A = { 0.25, 0.55, 1.00 }, N = { 0.70, 0.70, 0.70 },
   GOOD = { 0.30, 1.00, 0.30 }, BAD = { 1.00, 0.35, 0.35 }, DIM = { 0.60, 0.60, 0.60 },
-  GOLD = { 1.00, 0.82, 0.00 }, WHITE = { 1.00, 1.00, 1.00 },
+  GOLD = { 1.00, 0.82, 0.00 }, TITLE = { 1.00, 0.88, 0.58 }, WHITE = { 1.00, 1.00, 1.00 },
 }
 
 Skin.COLORS = COLORS
@@ -319,10 +319,14 @@ end
 
 -- Text ------------------------------------------------------------------------
 
-function Skin:Text(parent, template, justify, layer)
+-- `sized`: a label of the mobile window, drawn at one of its three sizes
+-- (core/text.lua); "large" asks for the heading size. Unchanged on desktop.
+function Skin:Text(parent, template, justify, layer, sized)
   template = template or "GameFontHighlightSmall"
-  local text = parent:CreateFontString(nil, layer or "OVERLAY", template)
+  if sized then template = WF.Text.Key(template, sized == "large") end
+  local text = parent:CreateFontString(nil, layer or "OVERLAY", WF.Text.BaseOf(template))
   text:SetJustifyH(justify or "LEFT")
+  if sized then return WF.Text.BindSized(text, template) end
   return WF.Text.Bind(text, template)
 end
 
@@ -391,13 +395,66 @@ for _, group in ipairs({
   end
 end
 
-function Skin:GoldTitle(parent, text, size, layer)
+-- Cyrillic capitals: the Russian sheet only holds capitals, so lower case maps
+-- up (а-п to А-П, р-я to Р-Я, ё to Ё) before the lookup.
+local function GoldCyrillicUpper(first, second)
+  local code = string.byte(second)
+  if first == "\208" and code >= 176 then return first .. string.char(code - 32) end
+  if first == "\209" then
+    if code <= 143 then return "\208" .. string.char(code + 32) end
+    if code == 145 then return "\208\129" end
+  end
+  return first .. second
+end
+
+-- Glyph and sheet for one character: Latin from WF.GoldAlphabet, Russian and
+-- Chinese from WF.LocalizedGoldAlphabets (data/gold_alphabet_localized.lua).
+local GOLD_FOUND = {}
+local function GoldGlyph(char)
+  local found = GOLD_FOUND[char]
+  if found then return found[1], found[2] end
+  local alphabet = WF.GoldAlphabet
+  local glyph = alphabet and alphabet.glyphs[char]
+  if glyph then
+    GOLD_FOUND[char] = { glyph, alphabet.texture }
+    return glyph, alphabet.texture
+  end
+  for _, sheet in pairs(WF.LocalizedGoldAlphabets or {}) do
+    glyph = sheet.glyphs[char]
+    if glyph then
+      GOLD_FOUND[char] = { glyph, sheet.texture }
+      return glyph, sheet.texture
+    end
+  end
+end
+
+-- The characters `text` is drawn with: capitals, accents dropped, anything the
+-- sheets lack left as a space.
+local function GoldChars(text)
+  local chars = {}
+  for char in string.gmatch(text, "[\1-\127\194-\244][\128-\191]*") do
+    if string.byte(char) < 128 then
+      chars[#chars + 1] = string.upper(char)
+    else
+      char = string.gsub(char, "^([\208\209])([\128-\191])$", GoldCyrillicUpper)
+      if GoldGlyph(char) then
+        chars[#chars + 1] = char
+      else
+        local plain = GOLD_PLAIN[char] or " "
+        for index = 1, string.len(plain) do chars[#chars + 1] = string.upper(string.sub(plain, index, index)) end
+      end
+    end
+  end
+  return chars
+end
+
+function Skin:GoldTitle(parent, text, size, layer, spacing)
   local create = GetGlobal("CreateFrame")
   local title = create("Frame", nil, parent)
   title.goldLetters = {}
   title.goldLayer = layer or "ARTWORK"
   title.goldSize = size or 24
-  title.goldSpacing = 0
+  title.goldSpacing = spacing or 0
   self:SetGoldTitle(title, WF.L and WF.L(text or "") or text or "")
   return title
 end
@@ -405,30 +462,30 @@ end
 -- Redraws `title`; text, size (cap height) and spacing (extra gap between
 -- letters, in cap heights) keep their previous value when nil. Returns the width.
 function Skin:SetGoldTitle(title, text, size, spacing)
-  local alphabet = WF.GoldAlphabet
   if text then
     text = WF.L and WF.L(text) or text
-    text = string.gsub(text, "[\194-\244][\128-\191]*", function(char) return GOLD_PLAIN[char] or " " end)
-    title.goldText = string.upper(text)
+    title.goldChars = GoldChars(text)
   end
   if size then title.goldSize = size end
   if spacing then title.goldSpacing = spacing end
   size = title.goldSize
   local letters = title.goldLetters
   local used, x, gap = 0, 0, title.goldSpacing * size
-  local plain = title.goldText or ""
-  for index = 1, string.len(plain) do
-    local char = string.sub(plain, index, index)
-    local glyph = alphabet and alphabet.glyphs[char]
+  local chars = title.goldChars or {}
+  -- Optional title.goldKern: extra gap for a letter pair ("WA"), in cap heights.
+  local kern = title.goldKern
+  for index = 1, #chars do
+    local glyph, sheet = GoldGlyph(chars[index])
     if glyph then
       if used > 0 then x = x + gap end
+      if kern and index > 1 then x = x + (kern[chars[index - 1] .. chars[index]] or 0) * size end
       used = used + 1
       local texture = letters[used]
       if not texture then
         texture = title:CreateTexture(nil, title.goldLayer)
         letters[used] = texture
       end
-      texture:SetTexture(alphabet.texture)
+      texture:SetTexture(sheet)
       local scale = size / glyph.cap
       texture:SetTexCoord(glyph.l, glyph.r, glyph.t, glyph.b)
       texture:SetWidth(glyph.w * scale)
@@ -459,6 +516,7 @@ local BUTTON_STYLES = {
 
 -- No glow on an active tab: its selected face already marks it.
 local function ButtonGlow(button)
+  if button.mobileFace then return end
   local visible = button.enabled and button.over
     and not (button.selected and BUTTON_STYLES[button.style].selected)
   local glow = button.glow
@@ -474,6 +532,7 @@ local function ButtonGlow(button)
 end
 
 local function ButtonFace(button)
+  if button.mobileFace then return button.mobileFace(button) end
   local style = BUTTON_STYLES[button.style]
   local state = "normal"
   if not button.enabled then
@@ -505,12 +564,18 @@ function Skin:Button(parent, style, width, height, onClick, name, turned)
   button:SetHeight(height)
   button.style = style
   button.enabled = true
-  local Slice = turned and self.Slice3Turned or self.Slice3
-  local thickness = turned and width or height
-  button.face = Slice(self, button, BUTTON_STYLES[style].normal, thickness, "BACKGROUND")
-  -- Over the face, under the label; shown and hidden by ButtonGlow.
-  button.glow = Slice(self, button, BUTTON_STYLES[style].hover, thickness, "BORDER")
-  button.label = self:Text(button, style == "tab" and "GameFontNormal" or "GameFontNormalSmall", "CENTER")
+  if parent.wfMobile and not turned then
+    button.wfMobile = parent.wfMobile
+    button.wfMobile.StyleButton(button, height)
+  else
+    local Slice = turned and self.Slice3Turned or self.Slice3
+    local thickness = turned and width or height
+    button.face = Slice(self, button, BUTTON_STYLES[style].normal, thickness, "BACKGROUND")
+    -- Over the face, under the label; shown and hidden by ButtonGlow.
+    button.glow = Slice(self, button, BUTTON_STYLES[style].hover, thickness, "BORDER")
+  end
+  button.label = self:Text(button, style == "tab" and "GameFontNormal" or "GameFontNormalSmall", "CENTER", nil,
+    parent.wfMobile and true or nil)
   button.label:SetPoint("CENTER", button, "CENTER", 0, style == "tab" and -1 or 0)
   button.onClick = onClick
   button:SetScript("OnEnter", function(self) self.over = true ButtonGlow(self) end)
@@ -527,6 +592,7 @@ function Skin:FitButton(button)
   local room = (button:GetWidth() or 0) - (button.style == "tab" and 16 or 8) - (button.labelInset or 0)
   if button.fitText == button.text and button.fitRoom == room then return end
   button.fitText, button.fitRoom = button.text, room
+  if button.label.wfSize then return button.wfMobile.Fit(button.label,button.text or "",math.max(12,room)) end
   WF.Text.SetFitted(button.label, button.text or "", math.max(12, room))
 end
 
@@ -721,22 +787,26 @@ end
 -- HEADER pixels.
 Skin.HEADER = 20
 
-function Skin:Panel(parent, title, width, height)
+function Skin:Panel(parent, title, width, height, backgroundLayer)
   local create = GetGlobal("CreateFrame")
   local panel = create("Frame", nil, parent)
   panel:SetWidth(width)
   panel:SetHeight(height)
   panel.width = width
-  self:Slice9(panel, "panel", 0.25, "BACKGROUND")
+  panel.wfMobile = parent.wfMobile
+  if panel.wfMobile then panel.wfMobile.Panel(panel)
+  else self:Slice9(panel, "panel", 0.25, backgroundLayer or "BACKGROUND") end
   local strip = create("Frame", nil, panel)
   strip:SetHeight(self.HEADER)
   strip:SetPoint("TOPLEFT", panel, "TOPLEFT", 3, -3)
   strip:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -3, -3)
-  panel.header = self:Slice3(strip, "header", self.HEADER, "BORDER")
-  panel.title = self:Text(strip, "GameFontNormal")
+  if panel.wfMobile then panel.header = panel.wfMobile.Rule(strip)
+  else panel.header = self:Slice3(strip, "header", self.HEADER, "BORDER") end
+  panel.title = self:Text(strip, "GameFontNormal", nil, nil, panel.wfMobile and "large" or nil)
   panel.title:SetPoint("LEFT", strip, "LEFT", 9, 0)
   panel.title:SetText(WF.L and WF.L(title or "") or title or "")
-  panel.note = self:Text(strip, "GameFontHighlightSmall", "RIGHT")
+  self:Color(panel.title, "TITLE")
+  panel.note = self:Text(strip, "GameFontHighlightSmall", "RIGHT", nil, panel.wfMobile and true or nil)
   panel.note:SetPoint("RIGHT", strip, "RIGHT", -9, 0)
   return panel
 end
@@ -745,7 +815,8 @@ end
 -- 1-pixel bottom edge that vanishes once shrunk to a list row's height, so
 -- the edge is redrawn as one unit in the colour of the art's top edge,
 -- starting where the art's corners do (12 px in from each side).
-function Skin:RowBackground(frame, height)
+function Skin:RowBackground(frame, height, useDesktopArt)
+  if frame.wfMobile and not useDesktopArt then return frame.wfMobile.Face(frame, height, "row") end
   local slice = self:Slice3(frame, "row", height, "BACKGROUND")
   local piece = self:Piece("row")
   local inset = piece and 12 * height / piece.h or 3

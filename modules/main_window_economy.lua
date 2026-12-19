@@ -60,6 +60,20 @@ function Resources:Build()
     index = index + 1
   end
   self.cellsPanel = panel
+  local mobile = panel.wfMobile
+  if mobile then
+    mobile.OnWidth(panel, function(width)
+      local cellRoom = (width - 12) / 3
+      for i, cell in ipairs(self.cells) do
+        Place(cell, self.cellsPanel, 6 + (i - 1) * cellRoom, -23)
+        cell:SetWidth(cellRoom)
+        Kit.SetRoom(cell.value, cellRoom - 50)
+        local barWidth = cellRoom - 50
+        cell.bar.inner = cell.bar.inner + barWidth - cell.bar:GetWidth()
+        cell.bar:SetWidth(barWidth)
+      end
+    end)
+  end
 
   panel = NewPanel(self, "Gathering", 0, -70, CONTENT_WIDTH, 70)
   self.gatherIcon = Skin():Icon(panel, nil, 40, 40)
@@ -69,11 +83,21 @@ function Resources:Build()
   self.gatherState = NewText(panel, "GameFontHighlightSmall", 430, -27, 166, "RIGHT")
   self.gatherHint = NewText(panel, "GameFontHighlightSmall", 58, -46, CONTENT_WIDTH - 70)
   self.gatherPanel = panel
+  if mobile then
+    mobile.OnWidth(panel, function(width)
+      local extra = width - CONTENT_WIDTH
+      Kit.SetRoom(self.gatherName, 248 + extra)
+      Place(self.gatherStock, self.gatherPanel, 310 + extra, -26)
+      Place(self.gatherState, self.gatherPanel, 430 + extra, -27)
+      Kit.SetRoom(self.gatherHint, width - 70)
+    end)
+  end
 
   -- Nine rows as tall as the panel allows (29 px since 2026-11-16, user: the
   -- tab fills the space the status strip left).
   panel = NewPanel(self, "Resource Stocks", 0, -144, CONTENT_WIDTH, CONTENT_HEIGHT - 144)
-  self.stocks = NewList(panel, 9, (CONTENT_HEIGHT - 144 - 26) / 9, -24, function(row)
+  local slots = Window.host and 7 or 9
+  self.stocks = NewList(panel, slots, (CONTENT_HEIGHT - 144 - 26) / slots, -24, function(row)
     row.icon = Skin():Icon(row, nil, 24, 24)
     Place(row.icon, row, 4, -1)
     -- Same small font as the Territory list (2026-11-16, user). Columns fit
@@ -84,6 +108,15 @@ function Resources:Build()
     row.bar = Skin():Bar(row, 150, 12, "gold")
     Place(row.bar, row, 332, -7)
     row.state = NewText(row, "GameFontHighlightSmall", 490, -7, 94)
+    if mobile then
+      mobile.OnWidth(row, function(width)
+        local extra = width - (CONTENT_WIDTH - 12 - Kit.Scroll.GUTTER)
+        Kit.SetRoom(row.name, 214 + extra)
+        Place(row.value, row, 252 + extra, -7)
+        Place(row.bar, row, 332 + extra, -7)
+        Place(row.state, row, 490 + extra, -7)
+      end)
+    end
   end)
   self.stockIds = {}
 end
@@ -185,6 +218,7 @@ end
 function Army:Build()
   ArmyTab.Backdrop(self)
   local panel = NewPanel(self, "Reserve", 0, 0, CONTENT_WIDTH, 70)
+  local mobile = panel.wfMobile
   local icon = Skin():Icon(panel, "icon.unitsize", 30, 24)
   Place(icon, panel, 10, -33)
   self.size = NewText(panel, "GameFontHighlight", 48, -29, 170)
@@ -214,6 +248,13 @@ function Army:Build()
     index = index + 1
   end
   self.reservePanel = panel
+  if mobile then
+    mobile.OnWidth(panel, function(width)
+      local extra = width - CONTENT_WIDTH
+      Kit.SetRoom(self.place, 208 + extra)
+      Place(self.wallet[1].icon, self.reservePanel, self.WALLET_X + extra, -35)
+    end)
+  end
   ArmySwitch(self, panel)
 
   panel = NewPanel(self, "Units", 0, -74, CONTENT_WIDTH, CONTENT_HEIGHT - 74 - ArmyTab.SHIFT)
@@ -223,9 +264,10 @@ function Army:Build()
   -- room above the sub-tabs; 72 by 76, 64 by 68, then 62 by 66 before); their
   -- contents keep a 64 px box centred in the row.
   while index <= 4 do
-    local row = NewFrame(panel, CONTENT_WIDTH - 12, 74)
-    Place(row, panel, 6, -24 - (index - 1) * 78)
-    Skin():RowBackground(row, 74)
+    local h = Window.host and 72 or 74
+    local row = NewFrame(panel, CONTENT_WIDTH - 12, h)
+    Place(row, panel, 6, -24 - (index - 1) * (h + 4))
+    Skin():RowBackground(row, h)
     Show(Skin():RowStripe(row), index % 2 == 0)
     row.hover = Skin():RowStripe(row, Skin().HOVER_ALPHA)
     local box = NewFrame(row, CONTENT_WIDTH - 12, 64)
@@ -256,10 +298,25 @@ function Army:Build()
     row.attack = ArmyStat(box, "scoreboard.icon.pvp", "Attack", 392)
     row.defense = ArmyStat(box, "scoreboard.icon.shield", "Defense", 452)
     row.info2 = NewText(box, "GameFontHighlightSmall", 392, -43, 120)
-    row.one = NewButton(box, "dark", 34, 26, "+1")
-    Place(row.one, box, 512, -18)
-    row.five = NewButton(box, "dark", 34, 26, "+5")
-    Place(row.five, box, 550, -18)
+    local height = Window.host and 36 or 26
+    row.one = NewButton(box, "dark", 34, height, "+1")
+    Place(row.one, box, 512, height / 2 - 31)
+    row.five = NewButton(box, "dark", 34, height, "+5")
+    Place(row.five, box, 550, height / 2 - 31)
+    if mobile then
+      mobile.OnWidth(panel, function(width)
+        local extra = width - CONTENT_WIDTH
+        row:SetWidth(width - 12)
+        box:SetWidth(width - 12)
+        Kit.SetRoom(row.counter, 320 + extra)
+        Place(row.info, box, 392 + extra, -14)
+        Place(row.info2, box, 392 + extra, -43)
+        Place(row.attack, box, 392 + extra, -20)
+        Place(row.defense, box, 452 + extra, -20)
+        Place(row.one, box, 512 + extra, height / 2 - 31)
+        Place(row.five, box, 550 + extra, height / 2 - 31)
+      end)
+    end
     self.units[index] = row
     index = index + 1
   end

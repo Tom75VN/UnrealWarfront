@@ -68,6 +68,7 @@ local EARLY_TOLERANCE = 30
 -- Catch-up, as scouting (rule R14, rule R13).
 local QUERY_DELAY = 14
 local QUERY_GAP = 60
+local QUERY_RETRY = 30
 -- Our battle on a provisional target (decision 0067): ask again each minute
 -- after arrival, 5 times at most per session.
 local PENDING_ASK = 60
@@ -585,7 +586,7 @@ function Attack:Launch(targetId, army, op)
   reserve.FOOTMAN = reserve.FOOTMAN - army.f
   reserve.RIFLEMAN = reserve.RIFLEMAN - army.r
   reserve.MORTAR = reserve.MORTAR - army.m
-  reserve.aop = f.op
+  reserve.aop, reserve.alocal = f.op, f.op
   -- War effort (decision 0088): units sent in a valid attack, except units a
   -- campaign end gave back after they were counted (decision 0126 § 5).
   if WF.WarRecord then
@@ -869,6 +870,7 @@ function Attack:OnMessage(kind, parts, sender, now)
     self:Learn(sender, f, true, now)
     return true
   elseif kind == "AL" then
+    self.queryHeard = true
     -- A whispered answer ends our addressed rounds (decision 0077 § 5f).
     if WF.Capture and WF.Capture.addressedFrom then self.pullAnswered = true end
     if #parts ~= 13 then return self:Reject("bad AL field count", sender) end
@@ -909,6 +911,7 @@ function Attack:OnJoined(now)
   if self.askedAt and now - self.askedAt < QUERY_GAP then return false end
   self.askedAt = now
   self.queryAt = now + QUERY_DELAY
+  self.queryRetried, self.queryCheckAt = nil, nil
   return true
 end
 
@@ -971,10 +974,17 @@ end
 function Attack:Tick(now)
   if not self.loaded then self:Load(now) end
   if not self.loaded then return end
-  if self.queryAt and now >= self.queryAt then
-    self.queryAt = nil
+  local capture = WF.Capture
+  if self.queryAt and now >= self.queryAt
+      and (not capture or type(capture.CanTalk) ~= "function" or capture:CanTalk()) then
+    -- Decision UW-0010: held while this client may not talk (below level 5);
+    -- one more request when no answer was heard (a lost request or answers).
+    self.queryAt, self.queryHeard, self.queryCheckAt = nil, nil, now + QUERY_RETRY
     self:Send("AQ", "*")
     self:PullAddressed(now)
+  elseif self.queryCheckAt and now >= self.queryCheckAt then
+    self.queryCheckAt = nil
+    if not self.queryHeard and not self.queryRetried then self.queryRetried, self.queryAt = true, now end
   end
   if self.replyAt and now >= self.replyAt then self:Answer(now) end
   if #self.out > 0 and now >= (self.nextSendAt or 0) and QueueRoom() then

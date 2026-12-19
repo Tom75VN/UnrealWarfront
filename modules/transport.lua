@@ -5,7 +5,7 @@ local WF = Warfront
 -- A capture line keeps its wire WF<level>:<version>:<id>:<session>:<seq>:<body>.
 --   * CHANNEL, the main lane: the custom channel "Warfront", which the server
 --     lets both factions share. A line is chat text there (modules/p2ptest.lua
---     keeps it out of the chat windows), so it may hold 255 bytes. Every capture
+--     keeps it out of the main chat window), so it may hold 255 bytes. Every capture
 --     line goes there: pushes, requests and catch-up answers alike; the
 --     answering modules wait a random time and stop when another answered.
 --     Players of the other faction are heard first-hand, like our own.
@@ -315,6 +315,7 @@ local canary = {
   ACK_DELAY = 1, ACK_SPREAD = 4, ACK_GAP = 30, ackAt = nil, lastAckAt = nil,
   target = nil, generation = 0, hearers = {}, hearerCount = 0,
 }
+local playerFaction = { JOIN_SPREAD = 30, INTERVAL = 300, SPREAD = 60 }
 
 local function ChannelTarget()
   local p2p = WF.P2PTest
@@ -356,6 +357,13 @@ end
 local function Submit(chatType, line, key, priority, onDone, target, live)
   local queue = WF.SendQueue
   if not queue or type(queue.Submit) ~= "function" then return false, "send gate missing" end
+  -- Below level 5 a client only listens (decision UW-0009): every line, of
+  -- every module and lane, stops here.
+  local capture = WF.Capture
+  if capture and type(capture.LevelLocked) == "function" and capture:LevelLocked() then
+    Transport.levelHeld = (Transport.levelHeld or 0) + 1
+    return false, "level"
+  end
   local now = Now()
   local granted
   if chatType == "CHANNEL" then granted = TakeChannelToken(now) else granted = TakeAddonToken(now) end
@@ -474,6 +482,24 @@ Wire = function(id, session, sequence, body)
   local p2p = WF.P2PTest
   if not p2p or type(p2p.ChannelWire) ~= "function" then return nil end
   return p2p.ChannelWire(id, session, sequence, body)
+end
+
+local function PlayerFactionTick(now)
+  if not WF.Players then return end
+  local target = canary.target
+  if playerFaction.generation ~= canary.generation then
+    playerFaction.generation = canary.generation
+    playerFaction.nextAt = target and (now + mathRandom() * playerFaction.JOIN_SPREAD) or nil
+  end
+  if not playerFaction.nextAt or now < playerFaction.nextAt then return end
+  playerFaction.nextAt = now + playerFaction.INTERVAL + mathRandom() * playerFaction.SPREAD
+  local capture, storage = WF.Capture, WF.Storage
+  local side = capture and capture.MyFaction and capture:MyFaction()
+  local session = MySession()
+  if (side ~= "A" and side ~= "H") or not session or not storage.NextSequence then return end
+  local sequence = storage:NextSequence()
+  local line = sequence and Wire("PF", session, sequence, side)
+  if line then SubmitChannel(line, "player-faction") end
 end
 
 local function RelayClass(id, body)
@@ -1254,7 +1280,7 @@ function Transport:OnChannelChat(text, sender, number, name, race, class)
   if strSub(text, 1, 2) ~= "WF" then return end
   local capture = WF.Capture
   local identity = capture and capture.Identity and capture.Identity(sender) or nil
-  if identity then
+  if identity and not strFind(text, "^WF%d+:[^:]*:PF:") then
     NoteSide(identity, race)
     if WF.Players and WF.Players.Heard then WF.Players:Heard(sender, RaceSide(race), class, Now()) end
   end
@@ -1284,9 +1310,11 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
   local identity = capture and capture.Identity and capture.Identity(sender) or nil
   local now = Now()
   local parsed, parseError, meta = p2p.ParseChannel(text)
+  local factionLine = parsed and parsed.id == "PF"
   -- The sender's version is a warning only; by whisper only from a player we
   -- chose to hear, so a stranger cannot raise a false notice (decision 0077 § 5f).
-  if meta and WF.Version and WF.Version.Note and (chatType ~= "WHISPER" or (identity and Known(identity, now))) then
+  if meta and not factionLine and WF.Version and WF.Version.Note
+      and (chatType ~= "WHISPER" or (identity and Known(identity, now))) then
     local noted, noteError = pcall(WF.Version.Note, WF.Version, meta.version, meta.level, sender)
     if not noted and WF.RecordError then WF.RecordError("version note", noteError) end
   end
@@ -1304,6 +1332,18 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
     return
   end
   if identity == me then return Reject("own identity") end
+  if factionLine then
+    if chatType ~= "CHANNEL" then return Reject("player faction kind") end
+    if parsed.data ~= "A" and parsed.data ~= "H" then return Reject("player faction value") end
+    PurgeSeen(now)
+    if not MarkSeen(SeenKey(identity, parsed.session, parsed.sequence, parsed.id), now) then return false end
+    if capture.AllowSender and not capture:AllowSender(identity, parsed.id, now) then return Reject("quota PF") end
+    local ticket = WF.Ticket
+    if ticket and type(ticket.Admit) == "function" and not ticket:Admit(identity, parsed.id, now, true) then return false end
+    local players = WF.Players
+    if players then return players:HearFaction(sender, parsed.data, parsed.session, parsed.sequence, now) end
+    return false
+  end
   if chatType == "CHANNEL" then
     if not p2p.IsCaptureId(parsed.id) and not GROUP_LINES[parsed.id] and parsed.id ~= "GF" and parsed.id ~= "SR"
         and parsed.id ~= "RQ" and parsed.id ~= "RA" and parsed.id ~= "PW" then
@@ -1594,14 +1634,17 @@ function Transport:Tick(now)
   startAt = startAt or now
   if not Usable() then return end
   ChannelCanaryTick(now)
+  PlayerFactionTick(now)
   local groupType = GroupType()
   if groupType and not lastGroupType then
     -- Outside the channel, a group is the broadcast medium: entering it starts
     -- the catch-ups and the version announce a channel join starts.
     if not ChannelTarget() then
       Run("catch-up series", WF.Catchup, "RequestSeries", now)
+      Run("stock catch-up", WF.Stock, "OnJoined", now)
       Run("attack catch-up", WF.Attack, "OnJoined", now)
       Run("scout catch-up", WF.Scout, "OnJoined", now)
+      Run("front catch-up", WF.Front, "OnJoined", now)
       Run("version announce", WF.Version, "Announce", now)
     end
     Run("boards join", WF.Boards, "OnJoined", now, "GROUP")

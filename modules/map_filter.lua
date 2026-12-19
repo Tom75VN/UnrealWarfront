@@ -3,7 +3,10 @@ local Map = WF.Map
 
 -- "Warfront" button in the world map's header, beside Zoom Out (or beside the
 -- Filters button of unrealQuest): opens three checkboxes for what Warfront
--- draws on the maps. The choices are saved (Map:SetHidden and its siblings).
+-- draws on the maps. With unrealQuest's Filters menu or unrealMap's mobile
+-- layers menu there is no button: the same three are switches in that menu,
+-- under Warfront's name. The choices are saved (Map:SetHidden and its
+-- siblings).
 local Filter = {}
 WF.MapFilter = Filter
 
@@ -81,6 +84,36 @@ local function NewRow(panel, index, row)
   return box
 end
 
+local function LayerSpec(row)
+  return {
+    label = function() return WF.L(row.text) end,
+    category = "Warfront",
+    categoryIcon = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon",
+    get = function() return not Map[row.get](Map) end,
+    set = function(shown)
+      if (not Map[row.get](Map)) ~= (shown and true or false) then Toggle(row) end
+    end,
+  }
+end
+
+-- The mobile map's header is full (coordinates, close) and covers a panel of
+-- ours, and unrealQuest's Filters menu already stands in the desktop header:
+-- the choices join the menu there, once, and the button stays away.
+function Filter:JoinLayers()
+  if not self.layered then
+    local add = WF.Compat.MobileMapAddLayer() or WF.Compat.QuestFilterAddLayer()
+    if not add then return false end
+    self.layered = true
+    for index = 1, #ROWS do
+      local ok, err = pcall(add, LayerSpec(ROWS[index]))
+      if not ok and WF.RecordError then WF.RecordError("map filter", err) end
+    end
+  end
+  self.button:Hide()
+  self:Close()
+  return true
+end
+
 function Filter:BuildPanel()
   local width = 0
   for index = 1, #ROWS do
@@ -93,8 +126,6 @@ function Filter:BuildPanel()
   local back = Global("CreateFrame")("Frame", "WarfrontMapFilterPanel", map)
   back:SetWidth(width)
   back:SetHeight(height)
-  back:SetPoint("TOPLEFT", self.button, "BOTTOMLEFT", 0, -4)
-  back:SetFrameLevel((self.button:GetFrameLevel() or 0) + 140)
   back:EnableMouse(true)
   local fill = back:CreateTexture(nil, "BACKGROUND")
   fill:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -104,6 +135,8 @@ function Filter:BuildPanel()
   local panel = WF.Skin:Panel(back, "Warfront", width, height)
   panel:SetPoint("TOPLEFT", back, "TOPLEFT", 0, 0)
   self.panel, self.boxes = back, {}
+  back:SetPoint("TOPLEFT", self.button, "BOTTOMLEFT", 0, -4)
+  back:SetFrameLevel((self.button:GetFrameLevel() or 0) + 140)
   for index = 1, #ROWS do self.boxes[index] = NewRow(panel, index, ROWS[index]) end
 end
 
@@ -133,7 +166,7 @@ end
 function Filter:Sync()
   self:Build()
   local button, zoomOut = self.button, Global("WorldMapZoomOutButton")
-  if not button then return end
+  if not button or self:JoinLayers() then return end
   local other = Global("UnrealQuestWorldMapFilterButton")
   local anchor = other and other:IsShown() and other or zoomOut
   local name = anchor:GetName()

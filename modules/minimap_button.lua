@@ -17,10 +17,8 @@ local BUTTON_RADIUS = 5
 local FRAME_SIZE = 31
 local ICON_SIZE = 24 -- slightly under the ring so the disc fills it
 local BACKGROUND_SIZE = 20
-local BORDER_SIZE = 53
 local ICON_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon"
 local BACKGROUND = "Interface\\Minimap\\UI-Minimap-Background"
-local BORDER = "Interface\\Minimap\\MiniMap-TrackingBorder"
 local HIGHLIGHT = "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight"
 
 Button.DEFAULT_ANGLE = DEFAULT_ANGLE
@@ -123,7 +121,13 @@ function Button:SetAngle(angle)
   self:Place(angle)
 end
 
+-- Keep the minimap entry available to unrealUI on mobile.
 function Button:Enabled()
+  if WF.Compat and WF.Compat.IsMobile and WF.Compat.IsMobile() then
+    local mobile = GetGlobal("UnrealUIMobile")
+    return type(mobile) == "table" and type(mobile.quickActions) == "table"
+      and type(mobile.quickActions.mapIcons) == "table"
+  end
   return not WF.Preferences or WF.Preferences:Get("minimapButton")
 end
 
@@ -132,6 +136,16 @@ function Button:ApplyVisibility()
   if not frame and self:Enabled() then frame = self:Build() end
   if not frame then return end
   if self:Enabled() then frame:Show() else frame:Hide() end
+end
+
+-- OnDragStop can be missed on the desktop client, so the drag also ends on
+-- mouse-up and when the button is hidden.
+local function StopDrag()
+  local frame = Button.frame
+  if not frame or not Button.dragging then return end
+  Button.dragging = nil
+  frame:SetScript("OnUpdate", nil)
+  frame:UnlockHighlight()
 end
 
 local function OnDragUpdate()
@@ -174,14 +188,8 @@ function Button:Build()
   icon:SetPoint("CENTER", background, "CENTER", 0, 0)
   icon:SetTexture(ICON_TEXTURE)
 
-  local border = frame:CreateTexture(nil, "OVERLAY")
-  border:SetTexture(BORDER)
-  border:SetWidth(BORDER_SIZE)
-  border:SetHeight(BORDER_SIZE)
-  border:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
   frame:SetHighlightTexture(HIGHLIGHT, "ADD")
   self.background = background
-  self.border = border
   self.icon = icon
 
   frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -193,16 +201,16 @@ function Button:Build()
   frame:SetScript("OnMouseUp", function()
     Button.icon:ClearAllPoints()
     Button.icon:SetPoint("CENTER", Button.background, "CENTER", 0, 0)
+    StopDrag()
   end)
   frame:SetScript("OnClick", function(_, mouseButton) Button:OnClick(mouseButton) end)
   frame:SetScript("OnDragStart", function(self)
+    Button.dragging = true
     self:LockHighlight()
     self:SetScript("OnUpdate", OnDragUpdate)
   end)
-  frame:SetScript("OnDragStop", function(self)
-    self:SetScript("OnUpdate", nil)
-    self:UnlockHighlight()
-  end)
+  frame:SetScript("OnDragStop", function() StopDrag() end)
+  frame:SetScript("OnHide", function() StopDrag() end)
   frame:SetScript("OnEnter", function() Button:ShowTooltip() end)
   frame:SetScript("OnLeave", function()
     local tooltip = GetGlobal("GameTooltip")

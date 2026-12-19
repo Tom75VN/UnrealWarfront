@@ -45,7 +45,7 @@ local TIE_GAP = 60
 local REPEAT_AFTER = 10
 -- Catch-up like scouts: one request per join, answered late and cancellably
 -- (rule R14); a whispered request answered to its asker alone.
-local QUERY_DELAY, QUERY_GAP = 15, 60
+local QUERY_DELAY, QUERY_GAP, QUERY_RETRY = 15, 60, 30
 local REPLY_MIN, REPLY_SPREAD, REPLY_MATCHES, REPLY_ANY = 0.5, 2.5, 2, 4
 local ADDRESSED_TARGETS = 2
 
@@ -877,7 +877,10 @@ function Front:OnMessage(kind, parts, sender, now)
       return true
     end
     local matches = self:Learn(id, side, elapsed, now)
-    if answer == "1" then self:SeeReply(sender, matches) end
+    if answer == "1" then
+      self.queryHeard = true
+      self:SeeReply(sender, matches)
+    end
     return true
   elseif kind == "FQ" then
     if #parts ~= 1 or parts[1] ~= "*" then return self:Reject("bad FQ", sender) end
@@ -911,6 +914,7 @@ function Front:OnJoined(now)
   if self.askedAt and now - self.askedAt < QUERY_GAP then return false end
   self.askedAt = now
   self.queryAt = now + QUERY_DELAY
+  self.queryRetried, self.queryCheckAt = nil, nil
   return true
 end
 
@@ -979,10 +983,17 @@ function Front:Tick(now)
     if not (WF.Capture and WF.Capture.loaded) then return end
     self:Load(now)
   end
-  if self.queryAt and now >= self.queryAt then
-    self.queryAt = nil
+  local capture = WF.Capture
+  if self.queryAt and now >= self.queryAt
+      and (not capture or type(capture.CanTalk) ~= "function" or capture:CanTalk()) then
+    -- Decision UW-0010: held while this client may not talk (below level 5);
+    -- one more request when no answer was heard (a lost request or answers).
+    self.queryAt, self.queryHeard, self.queryCheckAt = nil, nil, now + QUERY_RETRY
     WF.Capture:Send("FQ", "*")
     self:PullAddressed(now)
+  elseif self.queryCheckAt and now >= self.queryCheckAt then
+    self.queryCheckAt = nil
+    if not self.queryHeard and not self.queryRetried then self.queryRetried, self.queryAt = true, now end
   end
   if self.replyAt and now >= self.replyAt then
     self.replyAt, self.replyAny, self.replyMatch = nil, nil, nil

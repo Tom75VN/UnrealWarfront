@@ -6,13 +6,16 @@ local WF = Warfront
 -- Synchronization drawer and the welcome window while the companion does not
 -- help (Companion:Helping).
 --
--- The companion of WoW: Forever does not work with this addon. Until its
--- Unreal Azeroth counterpart is released LINKS stays empty, and then nothing
--- in the addon offers a download or recommends the companion. To announce it,
--- add one { label = "Windows", url = "https://..." } per installer (3 at most)
--- and the new Worker's public key to data/ticket_keys.lua.
+-- One short address, the home page: its Download buttons try GitHub, then
+-- Codeberg, then the Cloudflare mirror, so players who cannot reach GitHub
+-- (mainland China) install the same way the companions update, and a changed
+-- download link never needs an addon release (companion repository,
+-- docs/first-release.md). Empty LINKS: nothing offers a download or
+-- recommends the companion. At most 3 links.
 local Download = {
-  LINKS = {},
+  LINKS = {
+    { label = "Windows and Android", url = "warfront.dpdns.org" },
+  },
   WIDTH = 600, LEFT = 14, FIELD_H = 22, TOP = -30, ROW_STEP = 44,
 }
 WF.CompanionDownload = Download
@@ -43,7 +46,7 @@ function Download:Build()
   local skin, width = WF.Skin, self.WIDTH - 2 * self.LEFT
   local frame = skin:Panel(GetGlobal("UIParent"), "Warfront Companion", self.WIDTH, 100)
   frame:SetPoint("CENTER", GetGlobal("UIParent"), "CENTER", 0, 80)
-  frame:SetFrameStrata("DIALOG")
+  frame:SetFrameStrata(WF.Compat.IsMobile() and "DIALOG" or "TOOLTIP")
   frame:EnableMouse(true)
   frame:Hide()
   local close = skin:CloseButton(frame, 18, function() Download:Hide() end)

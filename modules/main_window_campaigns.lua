@@ -43,7 +43,7 @@ end
 
 function Page:Build()
   local panel = K.NewPanel(self, "Campaign history", 0, 0, K.CONTENT_WIDTH, K.CONTENT_HEIGHT)
-  self.back = K.NewButton(panel, "dark", 100, 20, "Back", function() Window:Select("journal") end)
+  self.back = K.NewButton(panel, "dark", 100, Window.host and 36 or 20, "Back", function() Window:Select("journal") end)
   K.Place(self.back, panel, K.CONTENT_WIDTH - 110, -25)
   self.note = K.NewBlock(panel, "GameFontHighlightSmall", 12, -32, K.CONTENT_WIDTH - 130)
   self.empty = K.NewBlock(panel, "GameFontHighlight", 24, -150, K.CONTENT_WIDTH - 48, "CENTER")
@@ -54,11 +54,29 @@ function Page:Build()
     row.dates = K.NewText(row, "GameFontHighlightSmall", 8, -21, width)
     row.held = K.NewText(row, "GameFontHighlightSmall", 8, -37, width)
     row.duration = K.NewText(row, "GameFontDisableSmall", 8, -53, width)
+    if row.wfMobile then
+      row.wfMobile.OnWidth(row, function(rowWidth)
+        local room = rowWidth - 16
+        K.SetRoom(row.title, room * 0.45)
+        K.Place(row.result, row, room * 0.45 + 8, -4)
+        K.SetRoom(row.result, room * 0.55)
+        K.SetRoom(row.dates, room)
+        K.SetRoom(row.held, room)
+        K.SetRoom(row.duration, room)
+      end)
+    end
     row:EnableMouse(true)
     row:SetScript("OnEnter", Tooltip)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     row:SetScript("OnHide", function() if GameTooltip:IsOwned(row) then GameTooltip:Hide() end end)
   end)
+  if panel.wfMobile then
+    panel.wfMobile.OnWidth(panel, function(width)
+      K.Place(self.back, panel, width - 110, -25)
+      K.SetRoom(self.note, width - 130)
+      K.SetRoom(self.empty, width - 48)
+    end)
+  end
 end
 
 function Page:Update()

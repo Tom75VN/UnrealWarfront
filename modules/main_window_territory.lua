@@ -165,7 +165,7 @@ function SyncDrawer:ActivityTooltip(frame)
     GameTooltip:AddLine("Received: " .. traffic.Rate(totalIn / window), 0.4, 0.65, 1)
     GameTooltip:AddLine("Sent: " .. traffic.Rate(totalOut / window), 1, 0.82, 0)
     GameTooltip:AddLine("Busiest second: " .. traffic.Rate(peak), 0.8, 0.8, 0.8)
-    GameTooltip:AddLine(WF.L("Active players: Warfront players you received data from in the last %d minutes.",
+    GameTooltip:AddLine(WF.L("Players heard: Warfront players you received data from in the last %d minutes.",
       math.floor(traffic.ACTIVE / 60)), 0.8, 0.8, 0.8, 1)
   end
   local queue = WF.SendQueue
@@ -232,9 +232,10 @@ function SyncDrawer.SetActivityBar(bar, graph, bottom, height, x)
 end
 
 -- War news dot: the green sphere as is when live; desaturated and tinted
--- orange (reachable, nothing recent) or red (nobody heard). The atlas has no
--- plain orange or red dot (dot.yellow and dot.grey carry a question mark).
-SyncDrawer.NEWS_TINTS = { quiet = { 1, 0.6, 0.1 }, waiting = { 1, 0.18, 0.15 } }
+-- orange (news heard before, nothing recent) or grey (nothing heard yet). The
+-- atlas has no plain orange or grey dot (dot.yellow and dot.grey carry a
+-- question mark).
+SyncDrawer.NEWS_TINTS = { quiet = { 1, 0.6, 0.1 }, waiting = { 0.6, 0.6, 0.6 } }
 
 function SyncDrawer.SetNewsDot(dot, state)
   if dot.newsState == state then return end
@@ -249,8 +250,8 @@ function SyncDrawer:NewsTooltip(frame)
   GameTooltip:SetOwner(frame, "ANCHOR_CURSOR", 10, 10)
   GameTooltip:AddLine("War news", 1, 1, 1)
   GameTooltip:AddLine("Green: recent news.", 0.3, 1, 0.3, 1)
-  GameTooltip:AddLine("Orange: connected, no recent news.", 1, 0.6, 0.1, 1)
-  GameTooltip:AddLine("Red: no one reached you; the map may lag.", 1, 0.35, 0.35, 1)
+  GameTooltip:AddLine("Orange: all quiet, no recent news.", 1, 0.6, 0.1, 1)
+  GameTooltip:AddLine("Grey: no news received yet.", 0.7, 0.7, 0.7, 1)
   if self.newsAge then
     GameTooltip:AddLine("Last news: " .. Duration(self.newsAge) .. " ago.", 0.6, 0.6, 0.6, 1)
   else
@@ -267,7 +268,8 @@ function SyncDrawer:UpdateActivity(now)
     return
   end
   local active = traffic:ActivePlayers(now)
-  SetText(self.activity, "Active players: " .. (active > 0 and Paint("GOOD", active) or Paint("DIM", "0")))
+  SetText(self.activity, string.format(WF.L("Players heard (%d min): "), math.floor(traffic.ACTIVE / 60))
+    .. (active > 0 and Paint("GOOD", active) or Paint("DIM", "0")))
   local recv, sent = self.activityRecv, self.activitySent
   local _, _, peak = traffic:Fill(recv, sent, now)
   local spec = SyncDrawer.ACTIVITY
@@ -289,11 +291,11 @@ end
 -- out right to left from the value's right end at (relative, point, x, y), so
 -- both cuts sit against the frame's right edge (user, 2026-11-16).
 function FRONT.Stat(panel, icon, name, relative, point, x, y)
-  local value = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT")
+  local value = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT", nil, true)
   value:SetPoint("RIGHT", relative, point, x, y)
   local color = FRONT.CUT_COLOR
   value:SetTextColor(color[1], color[2], color[3])
-  local label = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT")
+  local label = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT", nil, true)
   label:SetPoint("RIGHT", value, "LEFT", -5, 0)
   label:SetText(WF.L(name))
   local texture = Skin():Icon(panel, icon, FRONT.STAT_ICON, FRONT.STAT_ICON)
@@ -348,22 +350,22 @@ end
 -- frame. One neutral source texture per War Camp segment is tinted grey,
 -- Horde red or Alliance blue in Lua; segments are pooled and only grow when a
 -- continent has more War Camps (decision 0123 section 8).
-function FRONT.NetworkStrip(panel, continent, top)
-  local x0, x3 = FRONT.NET_LEFT, CONTENT_WIDTH - FRONT.NET_LEFT
-  local y0, y3 = top + FRONT.NET_TOP, top + FRONT.NET_BOTTOM
-  FRONT.Box(panel, x0, y0, x3, y3, nil, FRONT.NET_CORNER)
-  local mid = (y0 + y3) / 2
-  local label = Skin():Text(panel, "GameFontNormalSmall", "LEFT")
-  label:SetPoint("LEFT", panel, "TOPLEFT", x0 + 12, mid - 0.5)
+function FRONT.NetworkStrip(parent, width, continent, corner)
+  local height = FRONT.NET_TOP - FRONT.NET_BOTTOM
+  local panel = NewFrame(parent, width, height)
+  FRONT.Box(panel, 0, 0, 0, -height, nil, corner or FRONT.NET_CORNER)
+  local mid = -height / 2
+  local label = Skin():Text(panel, "GameFontNormalSmall", "LEFT", nil, true)
+  label:SetPoint("LEFT", panel, "TOPLEFT", 12, mid - 0.5)
   label:SetText(WF.L("Front Network"))
-  local view = { segments = {}, segmentCount = 0, width = 0, right = x3 - FRONT.STAT_RIGHT }
-  view.barLeft = math.floor(x0 + 12 + WF.Text.WidthOf(label) + FRONT.BAR_GAP + 0.5)
+  local view = { frame = panel, segments = {}, segmentCount = 0, width = 0 }
+  view.barLeft = math.floor(12 + WF.Text.WidthOf(label) + FRONT.BAR_GAP + 0.5)
   view.bar = NewFrame(panel, 1, FRONT.CAMP_H)
   view.bar:SetPoint("LEFT", panel, "TOPLEFT", view.barLeft, mid)
-  view.empty = Skin():Text(view.bar, "GameFontDisableSmall", "LEFT")
+  view.empty = Skin():Text(view.bar, "GameFontDisableSmall", "LEFT", nil, true)
   view.empty:SetPoint("LEFT", view.bar, "LEFT", 0, -0.5)
-  view.text = Skin():Text(panel, "GameFontHighlightSmall", "LEFT")
-  view.capture = FRONT.Stat(panel, "scoreboard.icon.pvp", "Capture", panel, "TOPLEFT", x3 - FRONT.STAT_RIGHT, mid - 0.5)
+  view.text = Skin():Text(panel, "GameFontHighlightSmall", "LEFT", nil, true)
+  view.capture = FRONT.Stat(panel, "scoreboard.icon.pvp", "Capture", panel, "TOPRIGHT", -FRONT.STAT_RIGHT, mid - 0.5)
   view.travel = FRONT.Stat(panel, "scoreboard.icon.movement", "Travel", view.capture.icon, "LEFT", -FRONT.STAT_GAP, -0.5)
   -- The divider follows the right-aligned cuts (user, 2026-11-16).
   local divider = FRONT.Texture(panel, "ARTWORK", FRONT.DIVIDER_TEXTURE)
@@ -373,25 +375,27 @@ function FRONT.NetworkStrip(panel, continent, top)
   -- The count follows the bar, whose camps share one width on both
   -- continents, so both counts line up (user, 2026-11-21).
   view.text:SetPoint("LEFT", view.bar, "RIGHT", FRONT.COUNT_GAP, -0.5)
-  local height, lift = y0 - y3, y0 - mid
+  if not continent then return view end
+  local lift = -mid
   local hit = FRONT.Hit(panel, height, continent, nil, FRONT.NetworkTooltip)
-  hit:SetPoint("TOPLEFT", panel, "TOPLEFT", x0, y0)
+  hit:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
   hit:SetPoint("TOPRIGHT", divider, "CENTER", -4, lift)
   hit = FRONT.Hit(panel, height, continent, "travel", FRONT.StatTooltip)
   hit:SetPoint("TOPLEFT", divider, "CENTER", 4, lift)
   hit:SetPoint("TOPRIGHT", view.capture.icon, "LEFT", -FRONT.STAT_GAP / 2, lift)
   hit = FRONT.Hit(panel, height, continent, "capture", FRONT.StatTooltip)
   hit:SetPoint("TOPLEFT", view.capture.icon, "LEFT", -FRONT.STAT_GAP / 2, lift)
-  hit:SetPoint("TOPRIGHT", panel, "TOPLEFT", x3, y0)
+  hit:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, 0)
   return view
 end
 
--- A gold nine-slice frame (no centre: the texture is clear inside) from
--- (x0, y0) to (x3, y3); a given `topFrom` starts its top edge there, right of
--- a continent's name; `corner` overrides FRONT.BOX_CORNER (line thickness).
-function FRONT.Box(panel, x0, y0, x3, y3, topFrom, corner)
+-- Anchor the right slices to the right edge so the border follows the panel width.
+-- A given `topFrom` starts the top edge to the right of the continent name.
+function FRONT.Box(panel, x0, y0, rightInset, y3, topFrom, corner)
   local c, u = corner or FRONT.BOX_CORNER, FRONT.BOX_SLICE
-  local xs, ys, uv = { x0, x0 + c, x3 - c, x3 }, { y0, y0 - c, y3 + c, y3 }, { 0, u, 1 - u, 1 }
+  local xs = { x0, x0 + c, -rightInset - c, -rightInset }
+  local anchors = { "TOPLEFT", "TOPLEFT", "TOPRIGHT", "TOPRIGHT" }
+  local ys, uv = { y0, y0 - c, y3 + c, y3 }, { 0, u, 1 - u, 1 }
   for row = 1, 3 do
     for column = 1, 3 do
       if row ~= 2 or column ~= 2 then
@@ -399,8 +403,8 @@ function FRONT.Box(panel, x0, y0, x3, y3, topFrom, corner)
         if row == 1 and column == 2 and topFrom then left = math.max(left, topFrom) end
         local piece = FRONT.Texture(panel, "BORDER", FRONT.BOX_TEXTURE)
         piece:SetTexCoord(uv[column], uv[column + 1], uv[row], uv[row + 1])
-        piece:SetPoint("TOPLEFT", panel, "TOPLEFT", left, ys[row])
-        piece:SetPoint("BOTTOMRIGHT", panel, "TOPLEFT", xs[column + 1], ys[row + 1])
+        piece:SetPoint("TOPLEFT", panel, anchors[column], left, ys[row])
+        piece:SetPoint("BOTTOMRIGHT", panel, anchors[column + 1], xs[column + 1], ys[row + 1])
       end
     end
   end
@@ -408,27 +412,31 @@ end
 
 -- The campaign banner over the War Balance header; above the panel's strip
 -- and the first row's frame, whose top line runs behind the plate.
-function FRONT.Banner(panel)
+-- `scale` (the mobile window's 1.2) enlarges the whole banner, text included.
+function FRONT.Banner(panel, y, scale)
+  scale = scale or 1
   local banner = NewFrame(panel, FRONT.BANNER_W, FRONT.BANNER_H)
-  banner:SetPoint("TOP", panel, "TOP", 0, FRONT.BANNER_Y)
+  if scale ~= 1 then banner:SetScale(scale) end
+  banner:SetPoint("TOP", panel, "TOP", 0, (y or FRONT.BANNER_Y) / scale)
   if banner.SetFrameLevel and panel.GetFrameLevel then banner:SetFrameLevel(panel:GetFrameLevel() + 4) end
   FRONT.Texture(banner, "ARTWORK", FRONT.BANNER_TEXTURE):SetAllPoints(banner)
   banner.name = Skin():GoldTitle(banner, "", FRONT.BANNER_NAME_SIZE, "OVERLAY")
   banner.name:SetPoint("CENTER", banner, "TOP", 0, FRONT.BANNER_NAME_Y)
-  banner.left = Skin():Text(banner, "GameFontHighlightSmall", "CENTER")
+  banner.left = Skin():Text(banner, "GameFontHighlightSmall", "CENTER", nil, true)
   banner.left:SetPoint("CENTER", banner, "TOP", 0, FRONT.BANNER_LEFT_Y)
   -- 20 % greyer than the template (user, 2026-11-15).
   banner.left:SetTextColor(0.8, 0.8, 0.8)
-  banner.note = Skin():Text(banner, "GameFontDisableSmall", "LEFT")
+  banner.note = Skin():Text(banner, "GameFontDisableSmall", "LEFT", nil, true)
   -- Wrapped beside the banner and centred on the header's height.
   banner.note.wraps = true
-  Kit.SetRoom(banner.note, (CONTENT_WIDTH - FRONT.BANNER_W) / 2 - 20)
+  Kit.SetRoom(banner.note, ((CONTENT_WIDTH - FRONT.BANNER_W * scale) / 2 - 20) / scale)
   banner.note:SetPoint("LEFT", banner, "TOPRIGHT", 8, FRONT.BANNER_LEFT_Y + 4)
   SetText(banner.note, "End sooner if a capital falls")
   return banner
 end
 
 function Territory:Build()
+  if Window.host then return Window.Mobile.Territory(self, FRONT) end
   -- War Balance (2026-11-15, user's schema A): one row per continent, the
   -- Active Front route drawn like the continent map's (Settlements in route
   -- order, the capital last) at the top, its Front Network strip below.
@@ -463,12 +471,14 @@ function Territory:Build()
     -- frame's top line.
     row.name = Skin():GoldTitle(panel, network.CONTINENT_NAMES[continent], FRONT.NAME_SIZE, "OVERLAY")
     Place(row.name, panel, nameX, top + FRONT.BOX_TOP + FRONT.NAME_SIZE / 2)
-    FRONT.Box(panel, FRONT.BOX_LEFT, top + FRONT.BOX_TOP, CONTENT_WIDTH - FRONT.BOX_LEFT, top + FRONT.BOX_BOTTOM,
+    FRONT.Box(panel, FRONT.BOX_LEFT, top + FRONT.BOX_TOP, FRONT.BOX_LEFT, top + FRONT.BOX_BOTTOM,
       nameX + (row.name:GetWidth() or 0) + FRONT.BOX_GAP)
     row.rail = NewFrame(panel, CONTENT_WIDTH, FRONT.RAIL_H)
     Place(row.rail, panel, 0, top + FRONT.RAIL_Y)
     self.fronts[continent] = row
-    self.networks[continent] = FRONT.NetworkStrip(panel, continent, top)
+    local view = FRONT.NetworkStrip(panel, CONTENT_WIDTH - 2 * FRONT.NET_LEFT, continent)
+    Place(view.frame, panel, FRONT.NET_LEFT, top + FRONT.NET_TOP)
+    self.networks[continent] = view
   end
 
   -- Eight rows from below the War Balance to the bottom of the tab, as tall
@@ -618,7 +628,7 @@ function Territory:UpdateNetworkText(network, view, continent, mine)
   -- The bar fills the room from the label to the count, which ends
   -- COUNT_RIGHT before the divider; the divider sits DIVIDER_GAP left of the
   -- right-aligned cuts, so the room follows the texts' widths (user, 2026-11-16).
-  local divider = view.right - FRONT.BlockWidth(view.capture) - FRONT.STAT_GAP
+  local divider = view.frame:GetWidth() - FRONT.STAT_RIGHT - FRONT.BlockWidth(view.capture) - FRONT.STAT_GAP
     - FRONT.BlockWidth(view.travel) - FRONT.DIVIDER_GAP
   local room = math.floor(divider - FRONT.COUNT_RIGHT - WF.Text.WidthOf(view.text) - FRONT.COUNT_GAP
     - view.barLeft)
@@ -740,7 +750,7 @@ function FRONT.Node(row, index)
     emblem = FRONT.Texture(rail, "OVERLAY"),
     siege = FRONT.Texture(rail, "OVERLAY", FRONT.SIEGE_TEXTURE),
     lock = Skin():GreyLock(rail, FRONT.LOCK_W, FRONT.LOCK_H),
-    hit = NewFrame(rail, FRONT.CAPITAL, FRONT.CAPITAL),
+    hit = NewFrame(rail, Window.host and 36 or FRONT.CAPITAL, Window.host and 36 or FRONT.CAPITAL),
   }
   node.siege:SetTexCoord(0, 0.25, 0, 0.25)
   node.hit.targetOf = {}
@@ -883,7 +893,7 @@ function Territory:UpdateFrontRow(row, route, front, capture, now)
   -- fading in from the left and every stop slides left (user, 2026-11-20).
   local passed = forward ~= 1
   local left = passed and FRONT.LEFT_PASSED or FRONT.LEFT
-  local step = (FRONT.RIGHT - left) / total
+  local step = ((row.right or FRONT.RIGHT) - left) / total
   FRONT.Span(row.line, rail, FRONT.X(1, step, left), FRONT.X(total + 1, step, left), FRONT.LINE_H)
   FRONT.Span(row.tail, rail, FRONT.LEAD, FRONT.X(1, step, left), FRONT.LINE_H)
   FRONT.Fade(row.tail, passed)
@@ -986,7 +996,26 @@ function Territory:UpdateFronts(now)
     left = string.format("Campaign ends in %d:%02d:%02d", math.floor(seconds / 3600),
       math.floor(seconds % 3600 / 60), seconds % 60)
   end
-  local name = front and front.campaignName
+  self:UpdateBanner(front and front.campaignName, left)
+  local routes = front and type(front.HasRoutes) == "function" and front:HasRoutes() and front.routes or {}
+  for continent, row in pairs(self.fronts or {}) do
+    local route
+    for index = 1, #routes do
+      if routes[index].id == continent then route = routes[index] end
+    end
+    self:UpdateFrontRow(row, route, front, capture, now)
+  end
+  local driver = self.siegeDriver
+  if not driver then return end
+  local list = driver.textures
+  for index = #list, 1, -1 do list[index] = nil end
+  for _, row in pairs(self.fronts or {}) do
+    if row.siegeTexture then list[#list + 1] = row.siegeTexture end
+  end
+  Show(driver, #list > 0)
+end
+
+function Territory:UpdateBanner(name, left)
   local banner = self.banner
   Show(banner, name or left)
   if banner.nameText ~= name then
@@ -998,24 +1027,6 @@ function Territory:UpdateFronts(now)
     end
   end
   FitText(banner.left, left or "", FRONT.BANNER_LEFT_W)
-  local routes = front and type(front.HasRoutes) == "function" and front:HasRoutes() and front.routes or {}
-  for continent, row in pairs(self.fronts or {}) do
-    local route
-    for index = 1, #routes do
-      if routes[index].id == continent then route = routes[index] end
-    end
-    self:UpdateFrontRow(row, route, front, capture, now)
-  end
-  -- The flipbook driver runs only while a catapult is shown (a hidden frame
-  -- gets no OnUpdate, nor while the tab is closed).
-  local driver = self.siegeDriver
-  if not driver then return end
-  local list = driver.textures
-  for index = #list, 1, -1 do list[index] = nil end
-  for _, row in pairs(self.fronts or {}) do
-    if row.siegeTexture then list[#list + 1] = row.siegeTexture end
-  end
-  Show(driver, #list > 0)
 end
 
 -- Steps the War Balance siege flipbooks (columns then rows of the 4 x 4
@@ -1061,6 +1072,18 @@ function Territory:Update(now)
   local zone = map.PlayerZoneKey and map:PlayerZoneKey() or nil
   local rows = self.poiRows or {}
   self.poiRows = rows
+  local filled, labels, sectionRank = self:GroupLocations(map, count, zone, rows)
+  FillList(self.pois, filled, function(row, item)
+    local id = rows[item]
+    if Window.host then
+      if Window.Mobile.Location(self, row, id) then return end
+    elseif self:Category(row, labels[id], sectionRank[item]) then return end
+    self:FillLocation(row, map, capture, id, now)
+  end)
+end
+
+function Territory:GroupLocations(map, count, zone, rows)
+  if Window.host then return Window.Mobile.Group(self, map.areas, count, zone, rows) end
   local inZone = 0
   for index = 1, count do
     if map.areas[self.poiIds[index]].mapKey == zone then inZone = inZone + 1 end
@@ -1093,8 +1116,8 @@ function Territory:Update(now)
     extra = extra + 1
   end
   local labels = {
-    ["#here"] = Paint("GOLD", "Current zone"),
-    ["#other"] = Paint("GOLD", "Other zones"),
+    ["#here"] = Paint("TITLE", "Current zone"),
+    ["#other"] = Paint("TITLE", "Other zones"),
   }
   -- Place number inside its section (1, 2, ...), for the alternating bands.
   local sectionRank = self.poiRanks or {}
@@ -1104,64 +1127,70 @@ function Territory:Update(now)
     if labels[rows[item]] then rank = 0 else rank = rank + 1 end
     sectionRank[item] = rank
   end
-  FillList(self.pois, filled, function(row, item)
-    local id = rows[item]
-    local label = labels[id]
-    Show(row.icon, not label)
-    Show(row.badge, not label)
-    Show(row.dot, not label)
-    Place(row.name, row, label and 4 or 34, -4)
-    row.isCategory = label and true or nil
-    if label then Show(row.hover, false) end
-    -- Bands restart under each section title: its first place stays plain.
-    Show(row.stripe, not label and (sectionRank[item] or 0) % 2 == 0)
-    if label then
-      SetText(row.name, label)
-      SetText(row.owner, "")
-      SetText(row.source, "")
-      SetText(row.details, "")
-      row.sourceTip = nil
-      return
-    end
-    local area = map.areas[id]
-    -- The source column says when the shown owner is unconfirmed.
-    local shown, info, source = ShownOwner(capture, id, now)
-    Window.SetPoiIcon(row.icon, area, shown, Capturing(info))
-    SetText(row.name, AreaName(area) .. " " .. AreaZone(area))
-    Skin():Apply(row.badge, shown == "A" and "badge.alliance" or shown == "H" and "badge.horde" or "badge.neutral")
-    SetText(row.owner, FactionText(shown))
-    if not capture:Capturable(id) then
-      Skin():Apply(row.dot, "dot.empty")
-      SetText(row.source, Paint("DIM", "Not capturable yet"))
-      row.sourceTip = { "Not capturable yet", "This place cannot be conquered yet." }
-    elseif info and info.cloud then
-      Skin():Apply(row.dot, "dot.grey")
-      SetText(row.source, "Unconfirmed")
-      row.sourceTip = SOURCE_TIPS.UNCONFIRMED
-    elseif info and info.hint then
-      Skin():Apply(row.dot, "dot.grey")
-      SetText(row.source, "Unconfirmed")
-      row.sourceTip = SOURCE_TIPS.UNCONFIRMED
-    else
-      Skin():Apply(row.dot, SOURCE_DOTS[source] or "dot.empty")
-      row.sourceTip = SOURCE_TIPS[source or ""] or SOURCE_TIPS.STATIC
-      SetText(row.source, source == "LOCAL" and SOURCE_LABELS.LOCAL or source == "PEER" and SOURCE_LABELS.PEER
-        or Paint("DIM", SOURCE_LABELS.STATIC))
-    end
-    if info and info.challenger and info.challenger ~= "-" then
-      SetText(row.details, FactionText(info.challenger) .. " " .. info.percent .. "%"
-        .. (info.remaining and Paint("DIM", " " .. Duration(info.remaining)) or ""))
-    elseif area.type == "SETTLEMENT" and map.LevelText then
-      SetText(row.details, map.LevelText(area) or Paint("DIM", "Level 1"))
-    elseif info and info.cloud then
-      local _, _, detail = capture.CloudLine(info.cloud)
-      SetText(row.details, Paint("DIM", detail or "-"))
-    elseif info and info.hint then
-      SetText(row.details, Paint("DIM", info.hint.count .. " player(s), " .. Duration(info.hint.age) .. " ago"))
-    else
-      SetText(row.details, Paint("DIM", "-"))
-    end
-  end)
+  return filled, labels, sectionRank
+end
+
+function Territory:Category(row, label, rank)
+  Show(row.icon, not label)
+  Show(row.badge, not label)
+  Show(row.dot, not label)
+  Place(row.name, row, label and 4 or 34, -4)
+  row.isCategory = label and true or nil
+  if label then Show(row.hover, false) end
+  -- Bands restart under each section title: its first place stays plain.
+  Show(row.stripe, not label and (rank or 0) % 2 == 0)
+  if label then
+    SetText(row.name, label)
+    SetText(row.owner, "")
+    SetText(row.source, "")
+    SetText(row.details, "")
+    row.sourceTip = nil
+    return true
+  end
+end
+
+function Territory:FillLocation(row, map, capture, id, now)
+  local area = map.areas[id]
+  -- The source column says when the shown owner is unconfirmed.
+  local shown, info, source = ShownOwner(capture, id, now)
+  Window.SetPoiIcon(row.icon, area, shown, Capturing(info))
+  if not Window.host then SetText(row.name, AreaName(area) .. " " .. AreaZone(area)) end
+  Skin():Apply(row.badge, shown == "A" and "badge.alliance" or shown == "H" and "badge.horde" or "badge.neutral")
+  SetText(row.owner, FactionText(shown))
+  if not capture:Capturable(id) then
+    Skin():Apply(row.dot, "dot.empty")
+    SetText(row.source, Paint("DIM", "Not capturable yet"))
+    row.sourceTip = { "Not capturable yet", "This place cannot be conquered yet." }
+  elseif info and info.cloud then
+    Skin():Apply(row.dot, "dot.grey")
+    SetText(row.source, "Unconfirmed")
+    row.sourceTip = SOURCE_TIPS.UNCONFIRMED
+  elseif info and info.hint then
+    Skin():Apply(row.dot, "dot.grey")
+    SetText(row.source, "Unconfirmed")
+    row.sourceTip = SOURCE_TIPS.UNCONFIRMED
+  else
+    Skin():Apply(row.dot, SOURCE_DOTS[source] or "dot.empty")
+    row.sourceTip = SOURCE_TIPS[source or ""] or SOURCE_TIPS.STATIC
+    SetText(row.source, source == "LOCAL" and SOURCE_LABELS.LOCAL or source == "PEER" and SOURCE_LABELS.PEER
+      or Paint("DIM", SOURCE_LABELS.STATIC))
+  end
+  local details
+  if info and info.challenger and info.challenger ~= "-" then
+    details = FactionText(info.challenger) .. " " .. info.percent .. "%"
+      .. (info.remaining and Paint("DIM", " " .. Duration(info.remaining)) or "")
+  elseif area.type == "SETTLEMENT" and map.LevelText then
+    details = map.LevelText(area) or Paint("DIM", "Level 1")
+  elseif info and info.cloud then
+    local _, _, detail = capture.CloudLine(info.cloud)
+    details = Paint("DIM", detail or "-")
+  elseif info and info.hint then
+    details = Paint("DIM", info.hint.count .. " player(s), " .. Duration(info.hint.age) .. " ago")
+  else
+    details = Window.host and "" or Paint("DIM", "-")
+  end
+  SetText(row.details, details)
+  if Window.host then Window.Mobile.LocationStatus(row, details ~= "") end
 end
 
 function SyncDrawer:Update(now)
@@ -1170,15 +1199,17 @@ function SyncDrawer:Update(now)
   local catchup = WF.Catchup
   local state, age = "waiting", nil
   if catchup and catchup.NewsState then state, age = catchup:NewsState(now) end
+  -- News heard once but not lately is a quiet spell, not "nothing yet".
+  if state == "waiting" and age then state = "quiet" end
   self.newsState, self.newsAge = state, age
   SyncDrawer.SetNewsDot(self.channelDot, state)
   if state == "live" then
     SetText(self.channel, "War news: " .. Paint("GOOD", "live, last news " .. Duration(age) .. " ago"))
   elseif state == "quiet" then
-    SetText(self.channel, "War news: " .. Paint("WARN", age and ("connected, last news " .. Duration(age) .. " ago")
-      or "connected, no news yet"))
+    SetText(self.channel, "War news: " .. Paint("WARN", age and ("all quiet, last news " .. Duration(age) .. " ago")
+      or "no news received yet"))
   else
-    SetText(self.channel, "War news: " .. Paint("BAD", "Waiting for other players to sync"))
+    SetText(self.channel, "War news: " .. Paint("DIM", "no news received yet"))
   end
   local talk = not capture or not capture.CanTalk or capture:CanTalk()
   Skin():Apply(self.sendDot, talk and "dot.green" or "dot.empty")
@@ -1189,6 +1220,12 @@ function SyncDrawer:Update(now)
   for code in pairs(catchup and catchup.pending or {}) do pending = pending + 1 end
   FitText(self.catchup, "Map news: " .. (pending > 0 and Paint("GOLD", "updating")
     or Paint("DIM", "up to date")), 168)
+  local companion = WF.Companion
+  local download = WF.CompanionDownload
+  local wanted = download ~= nil and download.Wanted()
+  Show(self.companionGet, wanted)
+  local room = self.room and (self.room - (wanted and 100 or 0)) or (wanted and 176 or 260)
+  if self.room and self.version.room ~= room then Kit.SetRoom(self.version, room) end
   local version = WF.Version and WF.Version:Text()
   Show(self.versionIcon, version ~= nil)
   if version then
@@ -1196,12 +1233,6 @@ function SyncDrawer:Update(now)
   else
     SetText(self.version, "Addon version: " .. tostring(WF.version) .. Paint("DIM", ", no newer version seen"))
   end
-  local companion = WF.Companion
-  local download = WF.CompanionDownload
-  local wanted = download ~= nil and download.Wanted()
-  Show(self.companionGet, wanted)
-  -- Room left of the Download button while it shows.
-  local room = wanted and 176 or 260
   if companion and companion.Helping then
     if companion:Helping() then
       FitText(self.companion, "Companion: " .. Paint("GOOD", "in use"), room)
@@ -1218,7 +1249,10 @@ end
 function Territory:Summary()
   local counts = self.counts
   if not counts then return "" end
-  return FactionText("A") .. " " .. counts.A .. "   " .. FactionText("H") .. " " .. counts.H
+  local alliance = FactionText("A") .. " " .. counts.A
+  local horde = FactionText("H") .. " " .. counts.H
+  if Window.host then return alliance, horde end
+  return alliance .. "   " .. horde
 end
 
 Window:AddTab("map", "Territory", Territory)

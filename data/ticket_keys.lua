@@ -9,5 +9,7 @@ Warfront = Warfront or {}
 -- Forever Worker's key was removed so its tickets and boards never count here.
 Warfront.TicketKeys = {
   schema = 1,
-  keys = {},
+  keys = {
+    ["1"] = "b23608aad4846cfe34189b709944d4977f193e4a4b5772df140b73f091fc4d3b",
+  },
 }

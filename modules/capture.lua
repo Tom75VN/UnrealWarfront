@@ -142,6 +142,7 @@ local QUOTA_BY_KIND = {
   RQ = 2, RA = 2,
   -- PW: the other side's online players (decision 0148): one part per 2 s.
   PW = 6,
+  PF = 2,
   -- CE, CQ, CL: campaign end, its request and answers (modules/campaign.lua,
   -- decision 0103 § 4b): two CE per confirmation, one CQ a minute, CL one a
   -- second and at most 8 per request.
@@ -610,22 +611,24 @@ function Capture:SiegeChecklist(id, side, now)
     why = (WF.Map.areas[missing].label or missing) .. " is not held by the " .. FACTION_NAMES[side]
   end
   local accepted = provisional > 0 and (", " .. provisional .. " unconfirmed accepted") or ""
-  table.insert(list, { key = "outposts", ok = not missing, why = why,
+  table.insert(list, { key = "outposts", ok = not missing, why = why, held = held, total = #links,
     text = "Every Outpost of the zone held (" .. held .. "/" .. #links
       .. accepted .. ")" })
   -- The three-hour window those Outposts opened (decisions 0079 and 0098).
   if WF.Front and WF.Front:HasRoutes() then
     local reason = WF.Front:SiegeWhy(id, side, now)
     local text = "Siege under way"
+    local remaining
     if reason == nil then
       local node = WF.Front.bySettlement[id]
-      text = text .. " (" .. WF.Front.Clock(WF.Front:Remaining(WF.Front:Window(node.route.id), now)) .. " left)"
+      remaining = WF.Front.Clock(WF.Front:Remaining(WF.Front:Window(node.route.id), now))
+      text = text .. " (" .. remaining .. " left)"
     end
-    table.insert(list, { key = "siege", ok = reason == nil, why = reason, text = text })
+    table.insert(list, { key = "siege", ok = reason == nil, why = reason, text = text, remaining = remaining })
   end
   if FACTION_KEYS[self:GetOwner(id)] then
     local found = WF.Scout and WF.Scout:Discovery(id, side, now)
-    table.insert(list, { ok = found and true or false, text = "Scouted in the last hour",
+    table.insert(list, { key = "scouted", ok = found and true or false, text = "Scouted in the last hour",
       why = not found and ("not scouted by the " .. FACTION_NAMES[side]) or nil })
   end
   return list
@@ -1466,7 +1469,8 @@ function Capture:SetPresence(id, identity, faction, status, now, ttl, layer)
   -- on the next P elsewhere (decision 0058).
   local owner = self:GetOwner(id)
   local cap = nil
-  if self:SettlementQuiet(id, now) then
+  -- A resource POI has no rival: its gatherers keep their announced lifetime.
+  if self:SettlementQuiet(id, now) or (WF.Stock and WF.Stock:Resource(id)) then
     cap = nil
   elseif self:HasRival(id, owner, now) then
     cap = PRESENCE_TTL
@@ -1823,13 +1827,19 @@ function Capture:Isolated(now)
   return self.isolated
 end
 
--- False below level 5 (an unknown level, no API or 0 while loading, does not
--- block) or while isolated (decision 0141). The legacy companion is optional
+-- Below level 5 a client only listens (decision UW-0009): modules/transport.lua
+-- refuses every line it would send. An unknown level, no API or 0 while
+-- loading, does not block.
+function Capture:LevelLocked()
+  local ok, level = Call("UnitLevel", "player")
+  return ok and type(level) == "number" and level > 0 and level < MIN_CHANNEL_LEVEL or false
+end
+
+-- False below level 5 or while isolated (decision 0141). The legacy companion is optional
 -- on Forever. Second result: why; third: "level" or "isolated".
 -- Local only: it gates what this client sends, never how a message is accepted.
 function Capture:CanTalk()
-  local ok, level = Call("UnitLevel", "player")
-  if ok and type(level) == "number" and level > 0 and level < MIN_CHANNEL_LEVEL then
+  if self:LevelLocked() then
     return false, self.LEVEL_REASON, "level"
   end
   if self:Isolated() then
@@ -2145,6 +2155,14 @@ end
 function Capture:AuthorityStep(id, now, force)
   local st = self.states[id]
   local previousOwner = st.owner
+  -- No frame for this long (a phone app left in front, decision UW-0014): the
+  -- others have taken over, so the bar never jumps over that time.
+  if now - st.at > AUTHORITY_SILENCE then
+    st.at = now
+    st.authority = nil
+    Record("CAPTURE_AUTHORITY_PAUSED", { id = id })
+    return
+  end
   local nH, nA, _, arena, slowed = self:ArenaCount(id, now)
   -- Our layer is no longer the arena's (decision 0119 § 6): hand over like an
   -- explicit OUT; an arena player takes over with a higher epoch.
@@ -2737,7 +2755,7 @@ function Capture:ValidateForward(kind, data)
   local id = p[1]
   if kind == "P" then
     if WF.Stock and WF.Stock:Resource(id) then
-      return #p == 4 and FACTION_KEYS[p[2]] ~= nil and CODE_STATUSES[p[3]] ~= nil and p[4] == "F"
+      return #p == 4 and FACTION_KEYS[p[2]] ~= nil and CODE_STATUSES[p[3]] ~= nil and p[4] == "R"
     end
     local area = self:Capturable(id)
     return area ~= nil and (#p == 4 or (#p == 5 and ParseLayer(p[5]) ~= nil))
@@ -2870,7 +2888,7 @@ function Capture:OnMessage(kind, data, senderName, isEcho, relay)
     return WF.Attack:OnMessage(kind, parts, sender, now)
   end
   -- Resource POIs: P, Q and X go to the shared stocks (decision 0048).
-  if kind == "X" or (WF.Stock and WF.Stock:Resource(id)) then
+  if kind == "X" or (WF.Stock and (WF.Stock:Resource(id) or (kind == "Q" and id == WF.Stock.SYNC_QUERY))) then
     if not WF.Stock then return self:Reject("stock unavailable", sender) end
     return WF.Stock:OnMessage(kind, parts, sender, now)
   end

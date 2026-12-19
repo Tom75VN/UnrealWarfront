@@ -45,7 +45,7 @@ local HORDE_SCALE = 0.472
 local TITLE_SCALE = 0.448
 local COLORS = {
   H = "e64033", A = "408cff", N = "b3b3b3",
-  GOOD = "4dff4d", BAD = "ff5959", DIM = "999999", GOLD = "ffd100", WHITE = "ffffff", WARN = "ff8014",
+  GOOD = "4dff4d", BAD = "ff5959", DIM = "999999", GOLD = "ffd100", TITLE = "ffe094", WHITE = "ffffff", WARN = "ff8014",
 }
 local RESOURCE_NAMES = { gold = "Gold", wood = "Wood", food = "Food" }
 local UNIT_ICON_DIR = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\Icons\\War3Units\\"
@@ -71,8 +71,9 @@ local SyncDrawer = { position = 0, target = 0, animating = false, HEIGHT = 88 }
 Window.SyncDrawer = SyncDrawer
 
 Window.CONTENT_HEIGHT = CONTENT_HEIGHT
--- Drawn at scale 1 (Preferences:ScaleFactor): with the Synchronization drawer
--- open the window needs 694 of the 768 units a screen is high. The drawers'
+-- Drawn at scale 1 on desktop (Preferences:ScaleFactor; mobile scales a parent,
+-- Window:MobileHost): with the Synchronization drawer open the window needs
+-- 694 of the 768 units a screen is high. The drawers'
 -- handles are 54 x 24 pieces drawn at HANDLE_SCALE of that size.
 Window.HANDLE_SCALE = 0.88
 Window.WIDTH, Window.HEIGHT = WIDTH, HEIGHT
@@ -198,7 +199,7 @@ local function SetRoom(text, width)
 end
 
 local function NewText(parent, template, x, y, width, justify)
-  local text = Skin():Text(parent, template or "GameFontHighlightSmall", justify)
+  local text = Skin():Text(parent, template or "GameFontHighlightSmall", justify, nil, true)
   Place(text, parent, x, y)
   if width then SetRoom(text, width) end
   text:SetHeight(14)
@@ -208,7 +209,7 @@ end
 -- A paragraph: wrapped to `width`, growing down from its top edge.
 -- text.blockHeight is its height after SetText.
 local function NewBlock(parent, template, x, y, width, justify)
-  local text = Skin():Text(parent, template or "GameFontHighlightSmall", justify)
+  local text = Skin():Text(parent, template or "GameFontHighlightSmall", justify, nil, true)
   Place(text, parent, x, y)
   text.wraps = true
   SetRoom(text, width)
@@ -223,6 +224,8 @@ local function SetText(text, value, raw)
   text.value, text.shownRoom, text.fitValue = value, text.room, nil
   if text.wraps then
     text.blockHeight = WF.Text.SetWrapped(text, value, text.room)
+  elseif text.wfSize then
+    Window.Mobile.Fit(text,value,text.room)
   elseif text.room then
     text:SetText(WF.Text.Cut(WF.Text.TemplateOf(text), value, text.room))
   else
@@ -251,6 +254,7 @@ local function FitText(text, value, room)
   local shown = WF.L and WF.L(value) or value
   text.fitValue, text.fitRoom = value, room
   text.value, text.room, text.shownRoom = shown, room, room
+  if text.wfSize then return Window.Mobile.Fit(text,shown,room) end
   WF.Text.SetFitted(text, shown, room)
   text:SetWidth(room)
 end
@@ -263,7 +267,7 @@ end
 -- chosen row and the band under the cursor. `hover`: the row lights itself.
 local function NavRow(row, height, hover)
   local skin = Skin()
-  local plate = skin:Slice3(row, "row", height, "BACKGROUND")
+  local plate = Window.host and Window.Mobile.Face(row,height,"row") or skin:Slice3(row, "row", height, "BACKGROUND")
   row.normal = { SetAlpha = function(_, alpha)
     plate.L:SetAlpha(alpha)
     plate.M:SetAlpha(alpha)
@@ -305,14 +309,58 @@ local function NewSpinner(parent, x, y)
   return spinner
 end
 
-local function NewPanel(page, title, x, y, width, height)
-  local panel = Skin():Panel(page.frame, title, width, height)
-  Place(panel, page.frame, x, y - (page.shift or 0))
+-- Mobile only: more air between panels. A panel below another drops
+-- MOBILE_PANEL_GAP per panel above it (two at most); one beside another moves
+-- that far right and gives it up from its width. A panel that runs to the page
+-- bottom loses what it dropped (its list takes it back, see NewList).
+local MOBILE_PANEL_GAP, MOBILE_ROW_GAP = 3, 4
+local function MobileGaps(page, x, y, width, height)
+  local placed = page.wfPanels or {}
+  page.wfPanels = placed
+  local above, beside = 0, 0
+  for index = 1, #placed do
+    local p = placed[index]
+    local sharesColumn = x < p.x + p.width and p.x < x + width
+    local sharesRow = y > p.y - p.height and p.y > y - height
+    if sharesColumn and p.y > y and p.y - p.height >= y - 1 then above = math.max(above, p.above + 1) end
+    if sharesRow and not sharesColumn and x >= p.x + p.width and x - (p.x + p.width) <= 8 then
+      beside = math.max(beside, p.beside + 1)
+    end
+  end
+  placed[#placed + 1] = { x = x, y = y, width = width, height = height, above = above, beside = beside }
+  local down = math.min(above, 2) * MOBILE_PANEL_GAP
+  local right = math.min(beside, 1) * MOBILE_PANEL_GAP
+  local fills = -y + height >= CONTENT_HEIGHT - (page.shift or 0) - 1
+  return right, down, fills and down or 0
+end
+
+local function NewPanel(page, title, x, y, width, height, widthShare, leftShare)
+  local frame = page.frame
+  local mobile = frame.wfMobile
+  local right, down, trim = 0, 0, 0
+  if mobile then right, down, trim = MobileGaps(page, x, y, width, height) end
+  local fullWidth = x + width == CONTENT_WIDTH
+  x, width = x + right, width - ((fullWidth or widthShare) and right or 0)
+  -- The left half of a pair gives up as much, so both halves stay equal.
+  if mobile and widthShare and not leftShare then width = width - MOBILE_PANEL_GAP end
+  local panel = Skin():Panel(frame, title, width, height)
+  local top = y - (page.shift or 0) - down
+  panel.wfTrim = trim
+  Place(panel, frame, x, top)
+  if mobile and (widthShare or fullWidth) then
+    mobile.OnWidth(frame, function(room)
+      local extra = room - CONTENT_WIDTH
+      if leftShare then Place(panel, frame, x + extra * leftShare, top) end
+      panel.width = width + extra * (widthShare or 1)
+      mobile.SetWidth(panel, panel.width)
+    end)
+  end
   return panel
 end
 
 local function NewFrame(parent, width, height)
   local frame = GetGlobal("CreateFrame")("Frame", nil, parent)
+  frame.wfMobile = parent.wfMobile
   frame:SetWidth(width)
   frame:SetHeight(height)
   return frame
@@ -342,6 +390,7 @@ local function LightRow(row, on)
 end
 
 function Window.WatchHover(panel, rows)
+  if Window.host then return end
   local watcher = GetGlobal("CreateFrame")("Frame", nil, panel)
   local wait, lit, litCell = 0, nil, nil
   watcher:SetScript("OnUpdate", function(_, elapsed)
@@ -384,10 +433,11 @@ function Scroll.SetOffset(list, offset)
   if most < 0 then most = 0 end
   if offset > most then offset = most end
   if offset < 0 then offset = 0 end
-  if offset ~= list.offset then
-    list.offset = offset
-    Window:Refresh()
-  end
+  if offset == list.offset then return end
+  local needsRows = not list.clip or math.floor(offset) ~= math.floor(list.offset)
+  list.offset = offset
+  if needsRows then Window:Refresh()
+  else Scroll.Paint(list) end
 end
 
 function Scroll.Wheel(list, delta)
@@ -396,16 +446,21 @@ end
 
 function Scroll.NewBar(list, top)
   local panel = list.panel
+  local mobile = panel.wfMobile
   local bar = NewFrame(panel, Scroll.WIDTH, 1)
   Place(bar, panel, panel.width - 6 - Scroll.WIDTH, top)
-  local track = bar:CreateTexture(nil, "BACKGROUND")
-  track:SetTexture("Interface\\Buttons\\WHITE8X8")
-  track:SetVertexColor(0, 0, 0, 0.35)
-  track:SetAllPoints(bar)
-  bar.thumb = bar:CreateTexture(nil, "ARTWORK")
-  bar.thumb:SetTexture("Interface\\Buttons\\WHITE8X8")
-  bar.thumb:SetVertexColor(0.85, 0.7, 0.35, 0.85)
-  bar.thumb:SetWidth(Scroll.WIDTH)
+  if panel.wfMobile then
+    panel.wfMobile.Scrollbar(bar)
+  else
+    local track = bar:CreateTexture(nil, "BACKGROUND")
+    track:SetTexture("Interface\\Buttons\\WHITE8X8")
+    track:SetVertexColor(0, 0, 0, 0.35)
+    track:SetAllPoints(bar)
+    bar.thumb = bar:CreateTexture(nil, "ARTWORK")
+    bar.thumb:SetTexture("Interface\\Buttons\\WHITE8X8")
+    bar.thumb:SetVertexColor(0.85, 0.7, 0.35, 0.85)
+    bar.thumb:SetWidth(Scroll.WIDTH)
+  end
   bar.thumb:Hide()
   bar.height = 1
   -- Distance from the bar's top to the cursor, in the bar's own units.
@@ -421,7 +476,8 @@ function Scroll.NewBar(list, top)
     local most = list.count - list.slots
     local room = bar.height - (bar.thumbHeight or 0)
     if not depth or not bar.thumbHeight or most <= 0 or room <= 0 then return end
-    Scroll.SetOffset(list, math.floor((depth - bar.grab) / room * most + 0.5))
+    local offset = (depth - bar.grab) / room * most
+    Scroll.SetOffset(list, mobile and offset or math.floor(offset + 0.5))
   end
   local function Stop()
     bar:SetScript("OnUpdate", nil)
@@ -434,7 +490,8 @@ function Scroll.NewBar(list, top)
     -- Held where it was taken; a click on the track centres the thumb there.
     local within = depth - bar.thumbTop
     if within >= 0 and within <= bar.thumbHeight then bar.grab = within else bar.grab = bar.thumbHeight / 2 end
-    bar:SetScript("OnUpdate", Drag)
+    if mobile then mobile.drag = nil
+    else bar:SetScript("OnUpdate", Drag) end
     Drag()
   end)
   bar:SetScript("OnMouseUp", Stop)
@@ -442,27 +499,43 @@ function Scroll.NewBar(list, top)
   return bar
 end
 
-function Scroll.Update(list)
+function Scroll.Paint(list)
   local bar = list.bar
-  local height = list.slots * list.rowHeight - 2
-  if bar.height ~= height then
-    bar.height = height
-    bar:SetHeight(height)
+  if list.clip then
+    local shift = (list.offset - math.floor(list.offset)) * list.rowHeight
+    if list.shift ~= shift then
+      list.shift = shift
+      Place(list.content, list.view, 0, shift)
+    end
   end
-  local count, slots = list.count, list.slots
+  local count, slots, height = list.count, list.slots, bar.height
   if count <= slots then
     bar.thumbHeight = nil
     bar.thumb:Hide()
     return
   end
-  local thumb = math.max(Scroll.THUMB_MIN, math.floor(height * slots / count + 0.5))
+  local thumb = math.max(bar.minimum or Scroll.THUMB_MIN, math.floor(height * slots / count + 0.5))
   if thumb > height then thumb = height end
   local thumbTop = math.floor((height - thumb) * list.offset / (count - slots) + 0.5)
+  if bar.thumbTop == thumbTop and bar.thumbHeight == thumb then return end
   bar.thumbTop, bar.thumbHeight = thumbTop, thumb
   bar.thumb:ClearAllPoints()
   bar.thumb:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -thumbTop)
   bar.thumb:SetHeight(thumb)
   bar.thumb:Show()
+end
+
+function Scroll.Update(list)
+  local height = list.slots * list.rowHeight - 2
+  if list.bar.height ~= height then
+    list.bar.height = height
+    list.bar:SetHeight(height)
+    if list.clip then
+      list.clip:SetHeight(height)
+      list.view:SetHeight(height)
+    end
+  end
+  Scroll.Paint(list)
 end
 
 -- A list of `slots` pooled rows inside a panel, scrolled with the mouse wheel
@@ -471,11 +544,24 @@ end
 -- are Scroll.GUTTER narrower than the panel inside, for the scrollbar.
 local function NewList(panel, slots, rowHeight, top, build, plain)
   local list = { panel = panel, rows = {}, slots = slots, offset = 0, count = 0, rowHeight = rowHeight }
+  local mobile = panel.wfMobile
+  -- Mobile: the panel gave its drop back to the list (rows a little shorter) and rows sit further apart.
+  local trim = mobile and panel.wfTrim or 0
+  if trim > 0 then
+    panel:SetHeight(panel:GetHeight() - trim)
+    rowHeight = rowHeight - trim / slots
+    list.rowHeight = rowHeight
+  end
+  local rowGap = mobile and 2 + MOBILE_ROW_GAP or 2
+  local width = panel.width - 12 - Scroll.GUTTER
+  local parent = mobile and mobile.ListViewport(list, width, top) or panel
+  local pooled = mobile and slots + 1 or slots
   local index = 1
-  while index <= slots do
-    local row = NewFrame(panel, panel.width - 12 - Scroll.GUTTER, rowHeight - 2)
-    Place(row, panel, 6, top - (index - 1) * rowHeight)
-    if not plain then Skin():RowBackground(row, rowHeight - 2) end
+  while index <= pooled do
+    local row = NewFrame(parent, width, rowHeight - rowGap)
+    if mobile then Place(row, parent, 0, -(index - 1) * rowHeight)
+    else Place(row, parent, 6, top - (index - 1) * rowHeight) end
+    if not plain then Skin():RowBackground(row, rowHeight - rowGap) end
     build(row, index)
     -- Every other row lighter (FillList); a build may bring its own stripe,
     -- or `stripes` for a row of separate boxes.
@@ -488,6 +574,17 @@ local function NewList(panel, slots, rowHeight, top, build, plain)
   -- Over the whole panel, its rows, their buttons and the scrollbar included.
   Skin():WheelCatcher(panel, function(delta) Scroll.Wheel(list, delta) end)
   list.bar = Scroll.NewBar(list, top)
+  if mobile then
+    mobile.TrackList(list)
+    mobile.OnWidth(panel, function(width)
+      Place(list.bar, panel, width - 6 - Scroll.WIDTH, top)
+      local room = width - 12 - Scroll.GUTTER
+      list.clip:SetWidth(room)
+      list.view:SetWidth(room)
+      list.content:SetWidth(room)
+      for _,row in ipairs(list.rows) do mobile.SetWidth(row, room) end
+    end)
+  end
   Scroll.Update(list)
   return list
 end
@@ -499,18 +596,19 @@ local function FillList(list, count, fill)
   if list.offset < 0 then list.offset = 0 end
   list.count = count
   local index = 1
-  -- Rows built past list.slots (a list that can shrink) stay hidden.
+  local first = math.floor(list.offset)
+  local pooled = list.clip and list.slots + 1 or list.slots
   while index <= #list.rows do
     local row = list.rows[index]
-    local item = list.offset + index
-    if index <= list.slots and item <= count then
+    local item = first + index
+    if index <= pooled and item <= count then
       -- By item, so the bands follow the content while scrolling; fill may override.
       local even = item % 2 == 0
       if row.stripe then Show(row.stripe, even) end
       if row.stripes then
         for box = 1, #row.stripes do Show(row.stripes[box], even) end
       end
-      fill(row, item)
+      fill(row, item, index <= list.slots)
       row:Show()
     else
       row:Hide()
@@ -519,7 +617,7 @@ local function FillList(list, count, fill)
   end
   Scroll.Update(list)
   if count > list.slots then
-    SetText(list.panel.note, Paint("DIM", (list.offset + 1) .. "-" .. (list.offset + list.slots) .. " of " .. count .. ", scroll"))
+    SetText(list.panel.note, Paint("DIM", (first + 1) .. "-" .. (first + list.slots) .. " of " .. count .. ", scroll"))
   else
     SetText(list.panel.note, "")
   end
@@ -710,6 +808,11 @@ local ArmyTab = { TOP = 6, HEIGHT = 24, OVERLAP = 3 }
 ArmyTab.SHIFT = ArmyTab.TOP + ArmyTab.HEIGHT - ArmyTab.OVERLAP
 
 function ArmyTab.Paint(tab)
+  if tab.wfMobile then
+    Window.Mobile.Paint(tab.art,tab.selected and "active" or "normal")
+    Skin():Color(tab.label,tab.enabled and "WHITE" or "DIM")
+    return
+  end
   local state = tab.selected and "selected" or (tab.enabled and tab.over and "hover" or "normal")
   Skin():SetSlice3(tab.art, "scoreboard.tab." .. state)
   Skin():Color(tab.label, tab.selected and "GOLD" or (not tab.enabled and "DIM") or (tab.over and "WHITE" or "N"))
@@ -720,6 +823,11 @@ end
 -- The tabs' backing, like the Scoreboard's outer panel: drawn first, so the
 -- page's panels cover everything but the strip behind the tabs.
 function ArmyTab.Backdrop(page)
+  if Window.host then
+    ArmyTab.TOP, ArmyTab.HEIGHT, ArmyTab.SHIFT = 0,36,39
+    page.shift = ArmyTab.SHIFT
+    return
+  end
   page.shift = ArmyTab.SHIFT
   -- Starts at the main tab bar (2026-11-16, user: no floating strip); only the
   -- tabs sit TOP lower inside it.
@@ -732,10 +840,16 @@ function ArmyTab.New(page, level, key, title)
   local tab = GetGlobal("CreateFrame")("Button", nil, page.frame)
   tab:SetHeight(ArmyTab.HEIGHT)
   tab:SetFrameLevel(level)
-  tab.art = Skin():Slice3(tab, "scoreboard.tab.normal", ArmyTab.HEIGHT, "BACKGROUND")
-  tab.label = Skin():Text(tab, "GameFontNormal", "CENTER")
+  tab.label = Skin():Text(tab, "GameFontNormal", "CENTER", nil, true)
   tab.label:SetText(WF.L(title))
   tab:SetWidth(math.max(86, math.floor(WF.Text.WidthOf(tab.label) + 0.5) + 36))
+  if Window.host then
+    tab.wfMobile = Window.Mobile
+    tab.art = Window.Mobile.Face(tab,ArmyTab.HEIGHT,"normal")
+    tab.label:SetPoint("CENTER",tab,"CENTER",0,0)
+  else
+    tab.art = Skin():Slice3(tab, "scoreboard.tab.normal", ArmyTab.HEIGHT, "BACKGROUND")
+  end
   tab.key, tab.enabled = key, true
   tab:SetScript("OnClick", function(b) if b.enabled then Window:Select(b.key) end end)
   tab:SetScript("OnEnter", function(b) b.over = true ArmyTab.Paint(b) end)
@@ -1017,6 +1131,7 @@ end
 -- Frame -----------------------------------------------------------------------
 
 function Window:BuildTabs()
+  if self.host then return self.Mobile.Navigation() end
   local frame = self.frame
   local index = 1
   while index <= #self.order do
@@ -1051,11 +1166,13 @@ function Window:BuildPage(tab)
   local frame = GetGlobal("CreateFrame")("Frame", nil, self.frame)
   frame:SetWidth(CONTENT_WIDTH)
   frame:SetHeight(CONTENT_HEIGHT)
-  Place(frame, self.frame, CONTENT_LEFT, CONTENT_TOP)
+  if self.host then self.Mobile.Page(frame)
+  else Place(frame, self.frame, CONTENT_LEFT, CONTENT_TOP) end
   page.frame = frame
-  page.error = Skin():Text(frame, "GameFontHighlight", "LEFT")
+  page.error = Skin():Text(frame, "GameFontHighlight", "LEFT", nil, true)
   Place(page.error, frame, 8, -8)
-  page.error:SetWidth(CONTENT_WIDTH - 16)
+  page.error:SetWidth(frame:GetWidth() - 16)
+  if self.host then self.Mobile.OnWidth(frame, function(width) page.error:SetWidth(width - 16) end) end
   if page.Build then
     local ok, err = pcall(page.Build, page)
     if not ok then
@@ -1079,7 +1196,20 @@ end
 -- True below level 5 (decision 0039) or while nobody can hear us (decision
 -- 0141): the player takes no part in the conquest and the maps show nothing.
 function Window.Locked()
+  -- `/wf unlock` opens the window below level 5 for this session only; the
+  -- isolation lock and every channel gate (Capture:CanTalk) stay untouched.
+  if Window.levelOpen and not Window.Connecting() then return false end
   return WF.Capture and WF.Capture.CanTalk and not WF.Capture:CanTalk() and true or false
+end
+
+-- `/wf unlock`: toggles the window past the level lock, then shows it.
+function Window:ToggleLevelOpen()
+  self.levelOpen = not self.levelOpen or nil
+  local frame = self:Build()
+  if not frame then return false end
+  if not frame:IsShown() then frame:Show() end
+  self:Refresh()
+  return true
 end
 
 -- True when the lock is the isolation one (decision 0141), not the level.
@@ -1120,13 +1250,25 @@ function Window:ShowLock()
     local frame = GetGlobal("CreateFrame")("Frame", nil, self.frame)
     frame:SetWidth(CONTENT_WIDTH)
     frame:SetHeight(CONTENT_HEIGHT)
-    Place(frame, self.frame, CONTENT_LEFT, CONTENT_TOP)
-    Skin():Slice9(frame, "panel", 0.25, "BACKGROUND")
+    if self.host then
+      self.Mobile.Page(frame)
+      self.Mobile.Panel(frame)
+    else
+      Place(frame, self.frame, CONTENT_LEFT, CONTENT_TOP)
+      Skin():Slice9(frame, "panel", 0.25, "BACKGROUND")
+    end
     frame.title = NewText(frame, "GameFontNormalLarge", 24, -120, CONTENT_WIDTH - 48, "CENTER")
     frame.title:SetHeight(24)
     frame.text = NewBlock(frame, "GameFontHighlight", 48, -160, CONTENT_WIDTH - 96, "CENTER")
     -- Turning arrow above the title while connecting (decision 0141).
     frame.spinner = NewSpinner(frame, math.floor((CONTENT_WIDTH - 32) / 2), -76)
+    if self.host then
+      self.Mobile.OnWidth(frame, function(width)
+        SetRoom(frame.title, width - 48)
+        SetRoom(frame.text, width - 96)
+        Place(frame.spinner, frame, (width - 32) / 2, -76)
+      end)
+    end
     self.lock = frame
   end
   SetText(self.lock.title, Paint("GOLD", Window.LockTitle()))
@@ -1139,18 +1281,23 @@ function Window:Build()
   if self.frame then return self.frame end
   local create = GetGlobal("CreateFrame")
   if type(create) ~= "function" or not WF.Skin or not WF.UIAtlas then return nil end
-  local ok, frame = pcall(create, "Frame", NAME, UIParent)
+  local parent = self:MobileHost() or self:ScaleHost() or UIParent
+  local ok, frame = pcall(create, "Frame", NAME, parent)
   if not ok or not frame then return nil end
   self.frame = frame
   frame:SetWidth(WIDTH)
   frame:SetHeight(HEIGHT)
-  frame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
-  frame:SetFrameStrata("HIGH")
+  frame:SetFrameStrata(self.host and "HIGH" or "FULLSCREEN_DIALOG")
   frame:SetToplevel(true)
   frame:EnableMouse(true)
-  frame:SetClampedToScreen(true)
-  -- Dragged by everything above the tabs.
-  Skin():DragHandle(frame, -CONTENT_TOP - 26)
+  if self.host then
+    return self.Mobile.Build(frame)
+  else
+    frame:SetPoint("CENTER", self.scaleHost or UIParent, "CENTER", 0, 20)
+    frame:SetClampedToScreen(true)
+    -- Dragged by everything above the tabs.
+    Skin():DragHandle(frame, -CONTENT_TOP - 26)
+  end
   frame:SetScript("OnShow", function()
     if Window.PickPlayerFrontRoute then Window:PickPlayerFrontRoute() end
     Window:Refresh()
@@ -1193,11 +1340,11 @@ function Window:Build()
   close:SetFrameLevel((frame:GetFrameLevel() or 0) + 9)
   self.close = close
 
-  self.status = Skin():Text(status, "GameFontHighlightSmall", "LEFT")
+  self.status = Skin():Text(status, "GameFontHighlightSmall", "LEFT", nil, true)
   -- The addon version sits first on the left of the footer; the status text
   -- and the Connect button follow it. Each text stays one line on its side of
   -- the Synchronization handle, its font shrunk to fit (FitText).
-  self.versionLabel = Skin():Text(status, "GameFontDisableSmall", "LEFT")
+  self.versionLabel = Skin():Text(status, "GameFontDisableSmall", "LEFT", nil, true)
   self.versionLabel:SetPoint("LEFT", status, "LEFT", FOOTER.left, 0)
   self.versionLabel:SetText("v" .. tostring(WF.version))
   self.statusLeft = FOOTER.left + VERSION_WIDTH + 6
@@ -1228,7 +1375,7 @@ function Window:Build()
   end)
   connect:Hide()
   self.connect = connect
-  self.summary = Skin():Text(status, "GameFontHighlightSmall", "RIGHT")
+  self.summary = Skin():Text(status, "GameFontHighlightSmall", "RIGHT", nil, true)
   self.summary:SetPoint("RIGHT", status, "RIGHT", -FOOTER.right, 0)
   self.summary:SetHeight(FOOTER.height + 2)
   -- The handle is centred, so the right side has the same room as the left.
@@ -1240,7 +1387,7 @@ function Window:Build()
     local holder = create("Frame", nil, frame)
     holder:SetAllPoints(frame)
     holder:SetFrameLevel((frame:GetFrameLevel() or 0) + 8)
-    self.titleVersion = Skin():Text(holder, "GameFontDisableSmall", "LEFT")
+    self.titleVersion = Skin():Text(holder, "GameFontDisableSmall", "LEFT", nil, true)
     -- frame.title ends its letters 71 px before its right edge (transparent).
     self.titleVersion:SetPoint("BOTTOMLEFT", titleArt, "BOTTOMRIGHT", 3 - 71 * TITLE_SCALE, 6)
     self.titleVersion:SetText("v" .. tostring(WF.version))
@@ -1318,12 +1465,13 @@ function Window:Refresh()
   local locked = levelLocked and tab.key ~= "guide" and tab.key ~= "journal" and tab.key ~= "settings"
     and not ((tab.key == "ranks" or tab.key == "players") and not Window.Connecting())
   if self.frontToggle then
-    Show(self.frontToggle, not levelLocked and WF.Front and WF.Front:HasRoutes())
+    Show(self.frontToggle, not levelLocked and WF.Front and WF.Front:HasRoutes()
+      and (not self.host or (FrontDrawer.target == 0 and FrontDrawer.position == 0)))
     -- Hidden while locked or without routes; reopens once available again.
     local available = not levelLocked and WF.Front and WF.Front:HasRoutes()
     if not available and FrontDrawer.target > 0 then
       self:SnapFrontDrawer(0)
-      FrontDrawer.reopen = true
+      FrontDrawer.reopen = not self.host
     elseif available and FrontDrawer.reopen then
       FrontDrawer.reopen = nil
       self:SnapFrontDrawer(1)
@@ -1338,6 +1486,7 @@ function Window:Refresh()
   if locked then
     self:ShowLock()
     FitText(self.summary, Paint("BAD", Window.LockSummary()), self.summaryRoom)
+    if self.summarySecond then FitText(self.summarySecond, "", self.summaryRoom) end
     self:RefreshTabs(now)
     return
   end
@@ -1353,16 +1502,17 @@ function Window:Refresh()
   else
     SetText(page.error, "")
   end
-  local summary = ""
+  local summary, second = "", nil
   if ok and page.Summary then
-    local fine, text = pcall(page.Summary, page)
-    if fine and type(text) == "string" then summary = text end
+    local fine, text, nextLine = pcall(page.Summary, page)
+    if fine and type(text) == "string" then summary, second = text, nextLine end
   end
   -- A newer Warfront stays visible on every tab (decision 0108).
   local notice = WF.Version and WF.Version:Notice()
-  if notice then summary = Paint("BAD", notice)
-  elseif offline then summary = Paint("BAD", "Not connected to Warfront.") end
+  if notice then summary, second = Paint("BAD", notice), nil
+  elseif offline then summary, second = Paint("BAD", "Not connected to Warfront."), nil end
   FitText(self.summary, summary, self.summaryRoom)
+  if self.summarySecond then FitText(self.summarySecond, second, self.summaryRoom) end
   self:PaintVersion()
   self:RefreshTabs(now)
   self:RefreshFrontDrawer(now)
@@ -1377,7 +1527,7 @@ function Window:RefreshTabs(now)
     local selected = button.tabKey == self.selected or (shown and shown.group == button.tabKey)
     Skin():SetButton(button, self.tabs[button.tabKey].title, button.tabEnabled, selected)
   end
-  if self.help then Skin():SetButton(self.help, "?", true, self.selected == "guide") end
+  if self.help then Skin():SetButton(self.help, self.host and "Guide" or "?", true, self.selected == "guide") end
   self:RefreshJournalButton()
   self:RefreshPlayersButton()
 end
@@ -1388,6 +1538,10 @@ function Window:RefreshPlayersButton()
   if not button then return end
   local players = WF.Players
   local count = players and players.updatedAt and players.count or nil
+  if self.host then
+    Skin():SetButton(button, WF.L("Players") .. (count and ("  " .. count) or ""), true, self.selected == "players")
+    return
+  end
   local label = count and tostring(count) or ""
   if not button.hasIcon then label = "Online" end
   Skin():SetButton(button, label, true, self.selected == "players")
@@ -1463,13 +1617,16 @@ function Window:RefreshConnect(now)
   if offline ~= button:IsShown() then
     Show(button, offline)
     self.status:ClearAllPoints()
-    if offline then
+    if self.host then
+      self.status:SetPoint("TOPLEFT", self.statusBar, "TOPLEFT", self.statusLeft, -45)
+    elseif offline then
       self.status:SetPoint("LEFT", button, "RIGHT", 6, 0)
     else
       self.status:SetPoint("LEFT", self.statusBar, "LEFT", self.statusLeft, 0)
     end
     -- The Connect button takes its width from the status room; refit the text.
-    self.statusRoom = FOOTER.centre - self.statusLeft - (offline and CONNECT_WIDTH + 6 or 0)
+    self.statusRoom = self.host and self.Mobile.statusWidth or
+      FOOTER.centre - self.statusLeft - (offline and CONNECT_WIDTH + 6 or 0)
     local value = self.status.fitValue or ""
     self.status.fitValue = nil
     FitText(self.status, value, self.statusRoom)
@@ -1529,6 +1686,7 @@ Window.Kit = {
   CONTENT_WIDTH = CONTENT_WIDTH,
   CONTENT_HEIGHT = CONTENT_HEIGHT,
   GAP = GAP,
+  MOBILE_PANEL_GAP = MOBILE_PANEL_GAP,
   RESOURCE_NAMES = RESOURCE_NAMES,
   FrontDrawer = FrontDrawer,
   SyncDrawer = SyncDrawer,

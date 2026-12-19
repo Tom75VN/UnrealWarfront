@@ -33,6 +33,14 @@ local function Native(name)
   return nil
 end
 
+-- True on the Android client (api.isandroidclient_mobile_check).
+function Compat.IsMobile()
+  local fn = Native("IsAndroidClient")
+  if not fn then return false end
+  local ok, value = pcall(fn)
+  return ok and Truth(value) or false
+end
+
 -- Yes/no functions as real booleans, with a fixed argument count.
 for _, name in ipairs({ "UnitExists", "UnitIsPlayer", "UnitIsPVP", "UnitIsDeadOrGhost", "UnitIsVisible",
   "UnitIsConnected", "UnitAffectingCombat", "UnitInRaid", "UnitInParty" }) do
@@ -283,19 +291,25 @@ for mapID, zone in pairs(ZONES) do
 end
 Compat.MAP_KEYS = MAP_KEYS
 
--- WorldMapFrame keeps answering "visible" after the map closed, so the map is
--- open while a child of it ticks: a hidden parent stops its children.
-local mapTick
-local MAP_TICK_SECONDS = 0.2
+-- A slow map transition can interrupt updates without closing the map
+-- (map.worldmap_tick_timeout_misreads_slow_transition).
+local mapWatcher
+local mapShown = false
 
 function Compat.WorldMapShown()
-  if not mapTick then
+  if not mapWatcher then
     local map = native.WorldMapFrame
     if not map then return false end
-    mapTick = native.CreateFrame("Frame", nil, map)
-    mapTick:SetScript("OnUpdate", function(self) self.at = native.GetTime() end)
+    mapWatcher = native.CreateFrame("Frame", nil, map)
+    mapWatcher:SetScript("OnShow", function() mapShown = true end)
+    mapWatcher:SetScript("OnHide", function() mapShown = false end)
+    -- Initialize if the map was already open when the watcher was created.
+    mapWatcher:SetScript("OnUpdate", function()
+      mapShown = true
+      mapWatcher:SetScript("OnUpdate", nil)
+    end)
   end
-  return mapTick.at ~= nil and native.GetTime() - mapTick.at <= MAP_TICK_SECONDS
+  return mapShown
 end
 
 local function ViewedKey()
@@ -512,6 +526,82 @@ function Compat.MapView()
     return 1, 0, 0, 1, 1, move
   end
   return zoom, left, top, right, bottom, move
+end
+
+-- The call that adds a switch to the layers menu of unrealMap's mobile world
+-- map (or of unrealUI's port of it). nil on desktop and before the map's
+-- first show builds that map.
+function Compat.MobileMapAddLayer()
+  local map, port = native.unrealMap, native.UnrealUIMobile
+  local window
+  if type(map) == "table" then window = map.MapWindow
+  elseif type(port) == "table" then window = port.mapWindow end
+  if type(window) ~= "table" or type(window.MobileHost) ~= "function" then return nil end
+  local ok, host = pcall(window.MobileHost)
+  if not ok or type(host) ~= "table" or type(window.MobileAddLayer) ~= "function" then return nil end
+  return window.MobileAddLayer
+end
+
+-- The call that adds a switch to unrealQuest's Filters menu in the world map's
+-- header (desktop), with the same spec as the mobile layers menu. nil without
+-- unrealQuest, or until its button stands.
+function Compat.QuestFilterAddLayer()
+  local quest = native.UnrealQuest
+  if type(quest) ~= "table" or type(quest.GetModule) ~= "function" then return nil end
+  local ok, menu = pcall(quest.GetModule, quest, "MapFilterMenu")
+  if not ok or type(menu) ~= "table" or type(menu.AddLayer) ~= "function"
+      or type(menu.IsActive) ~= "function" then return nil end
+  local active, on = pcall(menu.IsActive, menu)
+  if not active or not on then return nil end
+  return function(spec) return menu:AddLayer(spec) end
+end
+
+-- unrealUI's Game Settings window, when it is installed and offers the calls
+-- Warfront needs to add pages and to open one. Looked up on every call: the
+-- load order of the two addons is never assumed. nil without unrealUI.
+function Compat.SettingsHost()
+  local ui = native.UnrealUI
+  if type(ui) ~= "table" or type(ui.RegisterSettingsGroup) ~= "function"
+      or type(ui.RegisterSettingsTab) ~= "function"
+      or type(ui.OpenSettingsPage) ~= "function" then
+    return nil
+  end
+  return ui
+end
+
+-- unrealUI's touch settings window on the mobile client: the table of what it
+-- lists (UnrealUIMobile.settingsData) and the window itself. Looked up on every
+-- call. nil without it or when the data lacks the calls Warfront adds a
+-- category with.
+function Compat.MobileSettings()
+  local port = native.UnrealUIMobile
+  local data = type(port) == "table" and port.settingsData
+  if type(data) ~= "table" or type(data.Categories) ~= "function"
+      or type(data.UL) ~= "function" or type(data.PAGE_CATEGORY) ~= "table" then
+    return nil
+  end
+  return data, port.settingsWindow
+end
+
+local guardedHudMover
+
+-- The mover has a full-screen touch catcher above the mobile Warfront window.
+function Compat.BlockMobileHudMove(window)
+  local port = native.UnrealUIMobile
+  local quickActions = type(port) == "table" and port.quickActions
+  local mover = type(quickActions) == "table" and quickActions.mover
+  if type(mover) ~= "table" or type(mover.Begin) ~= "function" or type(mover.Finish) ~= "function" then
+    return
+  end
+  if guardedHudMover ~= mover then
+    local begin = mover.Begin
+    mover.Begin = function(...)
+      if not window:IsVisible() then return begin(...) end
+    end
+    guardedHudMover = mover
+  end
+  mover.press = nil
+  pcall(mover.Finish)
 end
 
 -- GameTooltip never shows over the open map; its own tooltip does.

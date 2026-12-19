@@ -29,29 +29,30 @@ end
 -- -/+ button at the top right collapses it to the bar alone, saved in
 -- WarfrontDB.settings.hudCollapsed.
 local UPDATE_INTERVAL = 0.1
-local WIDTH = 238
-local HUD_TOP = 40 -- px from the screen top to the frame; the POI medallion sticks out ~17 px above it
+-- The mobile panel is 20% wider and about 10% taller (more room between lines).
+local MOBILE = WF.Compat and WF.Compat.IsMobile and WF.Compat.IsMobile() or false
+local WIDTH = MOBILE and 286 or 238
+local HUD_TOP = MOBILE and 78 or 40 -- px from the screen top to the frame; the POI medallion sticks out ~17 px above it
 local PAD = 8
-local LINE_GAP = 7
-local EDGE_GAP = 5 -- extra space above the first line and below the last, expanded only
-local BAR_WIDTH = 176
+local LINE_GAP = MOBILE and 9 or 7
+local EDGE_GAP = MOBILE and 7 or 5 -- extra space above the first line and below the last, expanded only
+local BAR_WIDTH = MOBILE and 211 or 176
 local BAR_HEIGHT = 12
 local BAR_INSET_X = 2
 local BAR_INSET_Y = 2
 local BAR_RESPONSE = 12
 local BAR_FONT_SHRINK = 2 -- bar texts: GameFontHighlightSmall minus this, in px
 local HUD_SCALE = 0.1
-local MEDAL_SIZE = 32
+local MEDAL_SIZE = MOBILE and 68 or 32
 local MEDAL_TITLE_GAP = 2 -- medallion bottom above the title top, px
 local MEDAL_DROP = 6 -- extra top space when a medallion is shown, so it sits lower
-local MEDAL_ICON_WIDTH, MEDAL_ICON_HEIGHT = 28, 26
-local BADGE_WIDTH, BADGE_HEIGHT = 16, 19
-local ICON_SIZE = 14
--- Resource row icon centers, px from the frame center: players, time to full, wallet.
-local PEOPLE_X, REGEN_X, WALLET_X = -82, -40, 18
--- Horde and Alliance badge-and-count groups sit in the upper corners; the
--- optional remaining-time group stays in the content column.
-local HORDE_COUNT_X, ALLIANCE_COUNT_X, COUNT_CLOCK_X = 76, -103, 0
+local MEDAL_ICON_WIDTH, MEDAL_ICON_HEIGHT = MOBILE and 58 or 28, MOBILE and 55 or 26
+local BADGE_WIDTH, BADGE_HEIGHT = MOBILE and 26 or 16, MOBILE and 30 or 19
+local ICON_SIZE = MOBILE and 22 or 14
+local ROW_GAP = 10 -- between the players, time to full and wallet groups
+-- Horde and Alliance badge-and-count groups sit in the upper corners (icon
+-- centers, px inside the frame edges); the remaining-time group is centred.
+local HORDE_INSET, ALLIANCE_INSET = 43, 16
 local TOGGLE_SIZE = 16
 local TOGGLE_INSET = 2
 -- The title leaves room for the toggle on its right (and the same on its left).
@@ -107,10 +108,10 @@ local function NewText(frame, template, point, y, width)
 end
 
 -- A label on the right of an icon.
-local function IconText(frame, icon, room)
+local function IconText(frame, icon)
   local text = WF.Text.Bind(frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), "GameFontHighlightSmall")
   text:SetPoint("LEFT", icon, "RIGHT", 2, 0)
-  text.room, text.single = room, true
+  text.single = true
   return text
 end
 
@@ -167,8 +168,14 @@ local function SetText(region, text)
   if WF.L then text = WF.L(text) end
   if region.value == text then return end
   region.value = text
-  if region.single then WF.Text.SetFitted(region, text, region.room)
-  else region.blockHeight = WF.Text.SetWrapped(region, text, region.room) end
+  -- A one-line label is never cut: HUD:Layout makes room for its width.
+  if region.single then
+    region:SetText(text)
+    region.textWidth = WF.Text.WidthOf(region)
+  else
+    region.blockHeight = WF.Text.SetWrapped(region, text, region.room)
+    region.textWidth = mathMin(region.room, WF.Text.WidthOf(region))
+  end
 end
 
 -- Keeps the template's font file, BAR_FONT_SHRINK px smaller, with a thin
@@ -222,8 +229,8 @@ function HUD:Build()
   medal:SetPoint("BOTTOM", self.title, "TOP", 0, MEDAL_TITLE_GAP)
   if medal.SetFrameLevel and frame.GetFrameLevel then medal:SetFrameLevel(frame:GetFrameLevel() + 3) end
   medal.disc = medal:CreateTexture(nil, "BACKGROUND")
-  medal.disc:SetWidth(MEDAL_SIZE - 6)
-  medal.disc:SetHeight(MEDAL_SIZE - 6)
+  medal.disc:SetWidth(MEDAL_SIZE * 13 / 16)
+  medal.disc:SetHeight(MEDAL_SIZE * 13 / 16)
   medal.disc:SetPoint("CENTER", medal, "CENTER", 0, 0)
   medal.icon = medal:CreateTexture(nil, "ARTWORK")
   medal.icon:SetWidth(MEDAL_ICON_WIDTH)
@@ -242,20 +249,20 @@ function HUD:Build()
   self.info = NewText(frame, "GameFontHighlightSmall", "TOP", -PAD)
   if skin then
     self.resourceStateIcon = skin:Icon(frame, "icon.unitsize", ICON_SIZE, ICON_SIZE, "OVERLAY")
-    self.resourceStateIcon:SetPoint("TOP", frame, "TOP", PEOPLE_X, -PAD)
-    self.resourceState = IconText(frame, self.resourceStateIcon, 26)
+    self.resourceStateIcon:SetPoint("TOP", frame, "TOP", 0, -PAD)
+    self.resourceState = IconText(frame, self.resourceStateIcon)
     self.resourceRegenIcon = skin:Icon(frame, "icon.clock", ICON_SIZE, ICON_SIZE, "OVERLAY")
-    self.resourceRegenIcon:SetPoint("TOP", frame, "TOP", REGEN_X, -PAD)
-    self.resourceRegen = IconText(frame, self.resourceRegenIcon, 32)
+    self.resourceRegenIcon:SetPoint("TOP", frame, "TOP", 0, -PAD)
+    self.resourceRegen = IconText(frame, self.resourceRegenIcon)
     self.resourceWalletIcon = skin:Icon(frame, nil, ICON_SIZE, ICON_SIZE, "OVERLAY")
-    self.resourceWalletIcon:SetPoint("TOP", frame, "TOP", WALLET_X, -PAD)
-    self.resourceWallet = IconText(frame, self.resourceWalletIcon, 82)
+    self.resourceWalletIcon:SetPoint("TOP", frame, "TOP", 0, -PAD)
+    self.resourceWallet = IconText(frame, self.resourceWalletIcon)
     self.countHIcon = skin:Icon(frame, "badge.horde", BADGE_WIDTH, BADGE_HEIGHT, "OVERLAY")
-    self.countH = IconText(frame, self.countHIcon, 18)
+    self.countH = IconText(frame, self.countHIcon)
     self.countAIcon = skin:Icon(frame, "badge.alliance", BADGE_WIDTH, BADGE_HEIGHT, "OVERLAY")
-    self.countA = IconText(frame, self.countAIcon, 18)
+    self.countA = IconText(frame, self.countAIcon)
     self.countClockIcon = skin:Icon(frame, "icon.clock", ICON_SIZE, ICON_SIZE, "OVERLAY")
-    self.countClock = IconText(frame, self.countClockIcon, 36)
+    self.countClock = IconText(frame, self.countClockIcon)
   end
 
   -- The red warning line at the bottom, plain text: refusal reasons and the
@@ -436,6 +443,11 @@ local function Place(frame, region, y, height)
   return y + height + LINE_GAP
 end
 
+-- A label's width rounded up, so a ticking timer does not shift the row.
+local function Slot(text)
+  return mathFloor(((text.textWidth or 0) + 3) / 4) * 4
+end
+
 local LAYOUT_TEXTS = { "title", "mode", "info", "detail", "warning" }
 
 -- Stores value under key in last; returns false when it changed, else same.
@@ -460,10 +472,13 @@ local function LayoutUnchanged(hud, collapsed, resourceRow, countRow)
   same = Remember(last, "medal", hud.medal:IsShown() and true or false, same)
   same = Remember(last, "resource", resourceRow and true or false, same)
   same = Remember(last, "count", countRow and true or false, same)
+  same = Remember(last, "people", resourceRow and Slot(hud.resourceState) or false, same)
+  same = Remember(last, "regen", resourceRow and Slot(hud.resourceRegen) or false, same)
+  same = Remember(last, "wallet", resourceRow and Slot(hud.resourceWallet) or false, same)
+  same = Remember(last, "countH", countRow and Slot(hud.countH) or false, same)
+  same = Remember(last, "countA", countRow and Slot(hud.countA) or false, same)
   local clock = false
-  if countRow and hud.countClockIcon:IsShown() then
-    clock = WF.Text.WidthOf(hud.countClock)
-  end
+  if countRow and hud.countClockIcon:IsShown() then clock = Slot(hud.countClock) end
   same = Remember(last, "clock", clock, same)
   for index = 1, #LAYOUT_TEXTS do
     local region = hud[LAYOUT_TEXTS[index]]
@@ -515,34 +530,55 @@ function HUD:Layout()
   end
   if LayoutUnchanged(self, collapsed, resourceRow, countRow) then return end
 
-  local edge = collapsed and PAD or PAD + EDGE_GAP
+  -- The frame widens for any line its normal width cannot hold.
+  local width, rowWidth = WIDTH, 0
+  if not collapsed and resourceRow then
+    rowWidth = 3 * (ICON_SIZE + 2) + 2 * ROW_GAP
+      + Slot(self.resourceState) + Slot(self.resourceRegen) + Slot(self.resourceWallet)
+    width = mathMax(width, rowWidth + 2 * PAD)
+  end
+  if not collapsed and countRow then
+    local side = BADGE_WIDTH + 2 + mathMax(Slot(self.countH), Slot(self.countA)) + TOGGLE_SIZE
+    width = mathMax(width, (self.title.textWidth or 0) + 2 * side)
+  end
+  frame:SetWidth(width)
+
+  local edge = collapsed and PAD + (MOBILE and 1 or 0) or PAD + EDGE_GAP
   local y = edge
   -- The medallion hangs from the title: lowering the content lowers it too.
   if not collapsed and self.medal:IsShown() then y = y + MEDAL_DROP end
   if not collapsed then
     if countRow then
       self.countHIcon:ClearAllPoints()
-      self.countHIcon:SetPoint("TOP", frame, "TOP", HORDE_COUNT_X, -PAD)
+      -- The Horde count stays clear of the toggle button.
+      local hordeX = width / 2 - mathMax(HORDE_INSET, 20 + BADGE_WIDTH / 2 + Slot(self.countH))
+      self.countHIcon:SetPoint("TOP", frame, "TOP", hordeX, -PAD)
       self.countAIcon:ClearAllPoints()
-      self.countAIcon:SetPoint("TOP", frame, "TOP", ALLIANCE_COUNT_X, -PAD)
+      self.countAIcon:SetPoint("TOP", frame, "TOP", mathMax(ALLIANCE_INSET, PAD + BADGE_WIDTH / 2) - width / 2, -PAD)
     end
     if HasText(self.title) then y = Place(frame, self.title, y, TextHeight(self.title)) end
     if resourceRow then
-      self.resourceStateIcon:ClearAllPoints()
-      self.resourceStateIcon:SetPoint("TOP", frame, "TOP", PEOPLE_X, -y)
-      self.resourceRegenIcon:ClearAllPoints()
-      self.resourceRegenIcon:SetPoint("TOP", frame, "TOP", REGEN_X, -y)
-      self.resourceWalletIcon:ClearAllPoints()
-      self.resourceWalletIcon:SetPoint("TOP", frame, "TOP", WALLET_X, -y)
-      y = y + ICON_SIZE + LINE_GAP
+      -- Each icon follows the previous text; the row is centred as a whole.
+      local x = -rowWidth / 2
+      local function Group(icon, text, zoneIndex)
+        local slot = Slot(text)
+        icon:ClearAllPoints()
+        icon:SetPoint("TOP", frame, "TOP", x + ICON_SIZE / 2, -y)
+        if zones and zones[zoneIndex] then zones[zoneIndex]:SetWidth(ICON_SIZE + 4 + slot) end
+        x = x + ICON_SIZE + 2 + slot + ROW_GAP
+      end
+      Group(self.resourceStateIcon, self.resourceState, 2)
+      Group(self.resourceRegenIcon, self.resourceRegen, 3)
+      Group(self.resourceWalletIcon, self.resourceWallet, 4)
+      y = y + mathMax(ICON_SIZE, WF.Text.LineHeight("GameFontHighlightSmall")) + LINE_GAP
     end
     if HasText(self.mode) then y = Place(frame, self.mode, y, TextHeight(self.mode)) end
     if countRow and self.countClockIcon:IsShown() then
       -- Center the icon-and-time group, not the icon alone.
-      local textWidth = WF.Text.WidthOf(self.countClock)
+      local textWidth = Slot(self.countClock)
       self.countClockIcon:ClearAllPoints()
       self.countClockIcon:SetPoint("TOP", frame, "TOP",
-        COUNT_CLOCK_X - mathFloor((textWidth + 2) / 2 + 0.5), -y - 2)
+        -mathFloor((textWidth + 2) / 2 + 0.5), -y - 2)
       y = y + ICON_SIZE + LINE_GAP
     elseif HasText(self.info) then
       y = Place(frame, self.info, y, TextHeight(self.info))

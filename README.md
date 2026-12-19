@@ -100,4 +100,4 @@ The war grows with every player who joins: **bring your guild.**
 
 ## Licence
 
-All rights reserved. See [LICENSE](LICENSE).
+Copyright © 2026 Tom. All rights reserved. See [LICENSE](LICENSE).
