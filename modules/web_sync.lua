@@ -4,8 +4,9 @@ local WF = Warfront
 
 -- Android startup/logout handoffs (UW-0001, UW-0002, UW-0005). The Settings
 -- option covers the login page only; logout always uploads (UW-0012). The native
--- companion and browser consume the same data payload. With the app set up, the
--- app is always tried first and the page never opens while it shows up (UW-0016).
+-- companion and browser consume the same data payload. With the app set up, every
+-- link goes to the app and the page never opens (UW-0016, UW-0020). Nothing
+-- opens after a /reload, only at a login (UW-0020).
 -- The Worker revalidates everything. HOST=nil disables both routes.
 --
 -- Windows desktop (UW-0002): the same link when no companion is installed,
@@ -76,6 +77,10 @@ local WebSync = {
   -- its copy is read once, this long after the link.
   RETURN_WAIT = 20,
   RETURN_TIMEOUT = 600,
+  -- Reload or login (UW-0020): the session stamp is refreshed this often, and
+  -- a world entry this soon after it, with no logout or quit since, is a reload.
+  LIVE_EVERY = 30,
+  RELOAD_GAP = 300,
 }
 WF.WebSync = WebSync
 
@@ -156,14 +161,14 @@ local function PageAtLogin()
 end
 
 -- The preference controls the login page only (UW-0012): logout always
--- uploads, and a ready Android companion syncs regardless of it. A quit goes to
--- the page only after an app that did not show up at login (UW-0016).
+-- uploads, and a ready Android companion syncs regardless of it. With the app
+-- set up, every link goes to it, never to the page (UW-0020).
 function WebSync:Enabled(reason)
   if not self:Supported() or self:CompanionActive() then return false end
   local db = Db()
   local state = db and db.webSync
   state = type(state) == "table" and state or {}
-  if db and self:NativeReady(state) and not (reason == "logout" and state.appSilent) then return true, true end
+  if db and self:NativeReady(state) then return true, true end
   if reason == "logout" then return true end
   return PageAtLogin()
 end
@@ -692,8 +697,8 @@ end
 local OpenLogin
 
 -- The login link went to the app. It showed up if the game paused behind it or
--- its reply (written before the upload) carries that link; else nothing on this device took the link (app
--- removed) and the page opens. Tried again at every login.
+-- its reply (written before the upload) carries that link. Logged only: with
+-- the app set up the page never opens (UW-0020), and every login tries it again.
 local function AppAnswer(paused)
   local db = Db()
   local state = db and db.webSync
@@ -701,13 +706,7 @@ local function AppAnswer(paused)
   local cloud = GetGlobal("WarfrontCloud")
   local ack = type(cloud) == "table" and cloud.ack
   local replied = type(ack) == "table" and ack.secret == state.secret and ack.n == state.n
-  local answered = paused or replied
-  state.appSilent = not answered and true or nil
   Record("WEB_SYNC_APP", { result = paused and "pause" or replied and "reply" or "none" })
-  if answered or not PageAtLogin() then return end
-  local ok, url = pcall(WebSync.Build, WebSync, true, "login", true)
-  if not ok then WF.RecordError("WebSync:Build", url)
-  elseif url then OpenLogin(url) end
 end
 
 local function WatchReturn()
@@ -770,8 +769,61 @@ local function Handoff(force)
   return "opened"
 end
 
+-- Reload or login (UW-0020). WarfrontDB.webSync.liveAt is the wall time last
+-- seen in the world, kept live: a /reload saves it, a PLAYER_LOGOUT write is
+-- not in the reload save (compat savedvariables.reload_skips_player_logout_writes).
+-- A logout or quit asked clears it. A crash or a killed app restarted within
+-- RELOAD_GAP also counts as a reload: the next login opens the page again.
+local liveTicker, reloading, reloaded = nil, false, nil
+
+local function Epoch()
+  local now = WF.Epoch and tonumber(WF.Epoch())
+  return now and now > 0 and math.floor(now) or nil
+end
+
+-- Written only into an existing state: a first session starts it with its
+-- secret, and the next stamp follows.
+local function StampLive()
+  local db = Db()
+  if db and type(db.webSync) == "table" then db.webSync.liveAt = Epoch() end
+end
+
+local function EndLive()
+  local db = Db()
+  if db and type(db.webSync) == "table" then db.webSync.liveAt = nil end
+end
+
+-- True when this world entry follows a /reload. Starts the stamp.
+function WebSync:Reloaded()
+  if not HostValid(self.HOST) then return false end
+  local db = Db()
+  local state = db and db.webSync
+  local last = type(state) == "table" and tonumber(state.liveAt) or nil
+  local now = Epoch()
+  StampLive()
+  if not liveTicker then
+    local timer = GetGlobal("C_Timer")
+    if type(timer) == "table" and type(timer.NewTicker) == "function" then
+      local ok, ticker = pcall(timer.NewTicker, self.LIVE_EVERY, StampLive)
+      if ok then liveTicker = ticker end
+    end
+  end
+  local reload = last ~= nil and now ~= nil and now >= last and now - last <= self.RELOAD_GAP
+  Record("WEB_SYNC_LOGIN", { result = reload and "reload" or "login" })
+  return reload
+end
+
 local function OnLogout()
+  if reloading then return end
+  EndLive()
   Handoff(not quitAsked)
+end
+
+-- A reload asked from Lua (Settings button, ReloadUI): no logout handoff if the
+-- client fires PLAYER_LOGOUT for it, and a fresh stamp.
+local function OnReloadAsked()
+  reloading = true
+  StampLive()
 end
 
 -- "Exit Now" during the quit countdown left no handoff (MuMu 2026-12-19:
@@ -786,6 +838,8 @@ local function OnQuitAsked()
     Record("WEB_SYNC_QUIT", { result = "combat" })
     return
   end
+  -- Kept live: the next start is a login. A cancelled quit is stamped again.
+  EndLive()
   Record("WEB_SYNC_QUIT", { result = Handoff(true) })
   quitAsked = true
 end
@@ -795,7 +849,9 @@ end
 local loginStarted = false
 local function OnEnteringWorld()
   if HostValid(WebSync.HOST) then WebSync:Collect() end
-  if loginStarted or not WebSync:Enabled() then return end
+  -- Only a login opens the page or the app, never a /reload (UW-0020).
+  if reloaded == nil then reloaded = WebSync:Reloaded() end
+  if reloaded or loginStarted or not WebSync:Enabled() then return end
   loginStarted = true
   local timer = GetGlobal("C_Timer")
   if type(timer) ~= "table" or type(timer.NewTicker) ~= "function" or not WF.Now then return end
@@ -840,5 +896,8 @@ do
   if type(hook) == "function" then
     pcall(hook, "Quit", OnQuitAsked)
     pcall(hook, "ForceQuit", OnLogout)
+    -- Logout to the character screen: the next world entry is a login.
+    pcall(hook, "Logout", EndLive)
+    pcall(hook, "ReloadUI", OnReloadAsked)
   end
 end

@@ -65,12 +65,19 @@ local function ScaleOf(frame)
   return scale
 end
 
--- Screen size in UIParent units.
+-- Screen size in UIParent units, from its edges: with UI scaling on, UIParent's
+-- GetWidth/GetHeight are smaller than its span
+-- (compat frames.ui_scale_frame_anchor_space_ratio).
 local function Screen()
   local parent = GetGlobal("UIParent")
-  local w = parent and tonumber(parent:GetWidth())
-  local h = parent and tonumber(parent:GetHeight())
-  if not w or not h or w <= 0 or h <= 0 then return nil end
+  if not parent then return nil end
+  local left, right = tonumber(parent:GetLeft()), tonumber(parent:GetRight())
+  local bottom, top = tonumber(parent:GetBottom()), tonumber(parent:GetTop())
+  local w = left and right and right - left
+  local h = bottom and top and top - bottom
+  if not w or w <= 0 then w = (tonumber(parent:GetWidth()) or 0) / ScaleOf(parent) end
+  if not h or h <= 0 then h = (tonumber(parent:GetHeight()) or 0) / ScaleOf(parent) end
+  if w <= 0 or h <= 0 then return nil end
   return w, h
 end
 

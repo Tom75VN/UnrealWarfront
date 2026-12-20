@@ -1499,7 +1499,7 @@ function Map:FrontZones(continentKey)
           active[mapKey], owners[mapKey] = true, nil
         elseif n == forward or n == rear then
           -- The other faction's target stays contestable: no emblem, its
-          -- numbered node keeps the holder's full ring (user, 2026-11-15).
+          -- numbered node keeps its lock and shows the zone's capture shares.
           targets[mapKey], owners[mapKey] = true, nil
         elseif not active[mapKey] and not targets[mapKey] and n < forward then
           owners[mapKey] = advancing
@@ -1522,6 +1522,9 @@ function Map:FrontZones(continentKey)
       list[#list + 1] = zone
     elseif owners[zone.mapKey] then
       zone.ownerKey = owners[zone.mapKey]
+      list[#list + 1] = zone
+    elseif targets[zone.mapKey] then
+      zone.contested = true
       list[#list + 1] = zone
     end
   end
@@ -1576,8 +1579,9 @@ function Map:RefreshZoneBars(continentKey, width, height)
   local index = 1
   while index <= #zones do
     local zone = zones[index]
-    -- Active Front zones: their campaign node's capture ring shows the share.
-    if not zone.activeFront and InView(zone.x, zone.y) then
+    -- Only secured zones get an emblem: contestable ones show their share on
+    -- their campaign node's capture ring.
+    if zone.ownerKey and InView(zone.x, zone.y) then
       local slot = ZoneBarSlot(bars, used + 1)
       if not slot then break end
       used = used + 1
@@ -2648,12 +2652,12 @@ function Map:RefreshCampaignRoutes(continentKey, width, height)
   local capture = WF.Capture
   local playerSide = not self.simFront and capture and type(capture.MyFaction) == "function"
     and capture:MyFaction()
-  -- Live capture shares of the Active Front zones, shown by their node's ring.
+  -- Live capture shares of the contestable zones, shown by their node's ring.
   -- Secured zones show their faction emblem on the node's spot instead.
   local fronts, emblems = {}, {}
   local zones = self:FrontZones(continentKey)
   for index = 1, #zones do
-    if zones[index].activeFront then fronts[zones[index].mapKey] = zones[index] end
+    if zones[index].activeFront or zones[index].contested then fronts[zones[index].mapKey] = zones[index] end
     if zones[index].ownerKey then emblems[zones[index].mapKey] = true end
   end
   routes.records = {}

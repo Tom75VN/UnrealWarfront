@@ -807,6 +807,8 @@ local C = {
   ["1. On the Warfront page, click Copy cloud data.\n2. Click the box below and press Ctrl+V.\n3. Click Import cloud data."] = "1. On the Warfront page, click Copy cloud data.\n2. Click the box below and press Ctrl+V.\n3. Click Import cloud data.",
   ["1. On the Warfront page, tap Copy cloud data.\n2. Tap the box below and paste.\n3. Tap Import cloud data."] = "1. On the Warfront page, tap Copy cloud data.\n2. Tap the box below and paste.\n3. Tap Import cloud data.",
   ["Import cloud data"] = "Import cloud data",
+  ["You can turn off Sync at login in Settings, but we recommend the Warfront Companion app: it syncs automatically."] = "You can turn off Sync at login in Settings, but we recommend the Warfront Companion app: it syncs automatically.",
+  ["Download the Companion"] = "Download the Companion",
   ["Importing cloud data…"] = "Importing cloud data…",
   ["Cloud data imported."] = "Cloud data imported.",
   ["Cloud data imported: %s."] = "Cloud data imported: %s.",
@@ -904,6 +906,16 @@ local C = {
   ["The Warfront window now stays above the HUD while open."] = "The Warfront window now stays above the HUD while open.",
   ["Warfront window stays clear of the glow from moving unrealUI HUD buttons."] = "Warfront window stays clear of the glow from moving unrealUI HUD buttons.",
   ["Map: the Warfront button sat apart over the map; its options are now in the map's layers menu, under Warfront."] = "Map: the Warfront button sat apart over the map; its options are now in the map's layers menu, under Warfront.",
+  ["Sync: the paste window has a Download the Companion button for automatic sync on Windows or Android."] = "Sync: the paste window has a Download the Companion button for automatic sync on Windows or Android.",
+  ["Sync: the web page now opens only when you log in, not after reloading the interface."] = "Sync: the web page now opens only when you log in, not after reloading the interface.",
+  ["Sync: with the Android Companion set up, the web page never opens; the app syncs instead."] = "Sync: with the Android Companion set up, the web page never opens; the app syncs instead.",
+  ["Players tab: faction flags of players seen in the last 30 days now show right after you log in."] = "Players tab: faction flags of players seen in the last 30 days now show right after you log in.",
+  ["Map: a campaign circle showed no capture progress while the other faction was taking its zone."] = "Map: a campaign circle showed no capture progress while the other faction was taking its zone.",
+  ["Territory tab: after logging in, a captured place could show Unconfirmed for over ten minutes."] = "Territory tab: after logging in, a captured place could show Unconfirmed for over ten minutes.",
+  ["Players tab: players with Chinese, Russian or accented names showed no faction flag."] = "Players tab: players with Chinese, Russian or accented names showed no faction flag.",
+  ["Players tab: after logging in, faction flags took several minutes to appear beside other players."] = "Players tab: after logging in, faction flags took several minutes to appear beside other players.",
+  ["Journal: the same capture could be listed again after each login; the extra copies are now removed."] = "Journal: the same capture could be listed again after each login; the extra copies are now removed.",
+  ["The HUD button could not be moved all the way to the right or top of the screen."] = "The HUD button could not be moved all the way to the right or top of the screen.",
 }
 
 Warfront.Locale:Register("enUS", C)

@@ -43,13 +43,46 @@ function History:Initialize()
     end
   end
   self.store = store
+  self:Clean()
   if writable then
     saved.characters[key] = store
     WarfrontJournal = saved
   end
-  for _, entry in ipairs(self.pending) do self:Insert(entry) end
+  -- Events added before the store existed were not checked against it.
+  local pending = self.pending
   self.pending = {}
+  for _, entry in ipairs(pending) do
+    if not self:Has(entry.k) then
+      self:Insert(entry)
+    elseif not entry.e then
+      self:Redate(entry.k, entry.at)
+    end
+  end
   self.revision = self.revision + 1
+end
+
+-- Removes the copies of a capture that earlier logins saved: same key, and
+-- dates under a day apart or one of them only estimated. The oldest stays, or
+-- the one with a real date. Far apart, one key can be two captures: both stay.
+local COPY_SPAN = 86400
+function History:Clean()
+  local entries, last, extra = self.store.entries, {}, {}
+  for index = #entries, 1, -1 do
+    local entry = entries[index]
+    local kept = entry.k and last[entry.k]
+    if kept and (kept.e or entry.e or entry.at - kept.at < COPY_SPAN) then
+      local copy = entry
+      if kept.e and not entry.e then kept, copy = entry, kept end
+      kept.read = kept.read or copy.read
+      extra[copy] = true
+      last[entry.k] = kept
+    elseif entry.k then
+      last[entry.k] = entry
+    end
+  end
+  for index = #entries, 1, -1 do
+    if extra[entries[index]] then table.remove(entries, index) end
+  end
 end
 
 -- Newest first: an entry dated in the past (a cloud capture, decision 0144)

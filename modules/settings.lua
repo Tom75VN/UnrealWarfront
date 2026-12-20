@@ -525,7 +525,6 @@ local function BuildCloudPaste()
     or WF.L("1. On the Warfront page, click Copy cloud data.\n2. Click the box below and press Ctrl+V.\n3. Click Import cloud data.")
   local stepsHeight = WF.Text.SetWrapped(hint, steps, inner)
   local boxTop = skin.HEADER + 18 + stepsHeight
-  panel:SetHeight(boxTop + 108)
 
   -- The client neither clips nor hides an EditBox's text, and a paste is one
   -- very long line (compat widgets.editbox_text_not_clipped): the box is
@@ -597,6 +596,28 @@ local function BuildCloudPaste()
   apply = skin:Button(panel, "dark", buttonWidth, 26, Apply)
   apply:SetPoint("BOTTOM", panel, "BOTTOM", 0, 10)
   panel.apply = apply
+
+  -- Under the import button, while no companion helps: how to stop this window
+  -- and where to get the app.
+  local note = skin:Text(panel, "GameFontHighlightSmall", "CENTER")
+  note:SetPoint("BOTTOM", panel, "BOTTOM", 0, 42)
+  note:SetWidth(inner)
+  local noteHeight = WF.Text.SetWrapped(note,
+    WF.L("You can turn off Sync at login in Settings, but we recommend the Warfront Companion app: it syncs automatically."),
+    inner)
+  local get = skin:Button(panel, "dark", math.max(buttonWidth, 240), 26, function() WF.CompanionDownload.Open() end)
+  get:SetPoint("BOTTOM", panel, "BOTTOM", 0, 10)
+  skin:SetButton(get, "Download the Companion")
+  panel.note, panel.get = note, get
+  function panel.Footer()
+    local download = WF.CompanionDownload
+    local show = download and download.Wanted() and true or false
+    local extra = show and noteHeight + 40 or 0
+    if show then note:Show(); get:Show() else note:Hide(); get:Hide() end
+    apply:SetPoint("BOTTOM", panel, "BOTTOM", 0, 10 + extra)
+    panel:SetHeight(boxTop + 108 + extra)
+  end
+
   holder:SetScript("OnMouseDown", function() box:SetFocus() end)
   box:SetScript("OnTextChanged", function(edit)
     local text = edit:GetText() or ""
@@ -630,6 +651,7 @@ function Panel:OpenCloudPaste()
     panel.Say(panel.pasted and "Text pasted." or "")
   end
   panel.title:SetText(WF.L("Paste cloud data"))
+  panel.Footer()
   panel:SetScale(PageScale())
   panel:Show()
   return true

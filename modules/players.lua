@@ -8,7 +8,11 @@ local WF = Warfront
 --     CHAT_MSG_CHANNEL_LIST lines (text "name, *name, @name"). Asked only
 --     while the Players page is open; the client has no channel roster API;
 --   * players heard on the channel stay listed for HEARD_TTL seconds.
--- Faction details are display only.
+-- Faction details are display only. The ones seen are saved, so the flag of a
+-- player met before shows at once:
+--   WarfrontDB.playerFactions = { schema = 1,
+--     realms = { [realm] = { [name] = day last seen, negative for Horde } } }
+-- A cache, not player data: each realm is bounded and old names leave.
 local Players = {
   CHANNEL = "Warfront",
   -- A new request while the page is open; never more than one per MIN_GAP.
@@ -21,6 +25,12 @@ local Players = {
   READ_GAP = 1,
   MERGE_GAP = 5,
   MAX_NAMES = 500,
+  -- Saved factions per realm, and the days an unseen one is kept.
+  SAVED_MAX = 500,
+  SAVED_DAYS = 30,
+  SAVED_SCHEMA = 1,
+  savedList = nil, -- this realm's saved table, once read
+  savedCount = 0,
   names = {},
   -- name -> "group" | "guild" for players known beyond the channel.
   tags = {},
@@ -69,6 +79,12 @@ function Players.CleanName(name)
   name = string.gsub(name, "|h", "")
   name = string.gsub(name, "|c%x%x%x%x%x%x%x%x", "")
   name = string.gsub(name, "|r", "")
+  -- A chat author arrives with its non-ASCII bytes written \xNN
+  -- (p2ptest.lua ChannelLine); the member list and units give them plain.
+  if string.find(name, "\\x", 1, true) then
+    if string.sub(name, -3) == "..." then return nil end -- cut: not a name
+    name = string.gsub(name, "\\x(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)
+  end
   name = string.gsub(name, "^[%s%*@#%[%(]+", "")
   name = string.gsub(name, "[%s%]%),%.]+$", "")
   if string.len(name) < 2 or string.len(name) > 48 or string.find(name, "[%d%c|:]") then return nil end
@@ -78,6 +94,85 @@ end
 local function MyName()
   local unitName = GetGlobal("UnitName")
   return type(unitName) == "function" and Players.CleanName((unitName("player"))) or nil
+end
+
+local function Today()
+  return math.floor((WF.Epoch and WF.Epoch() or 0) / 86400)
+end
+
+-- Names are few and this runs only past the cap, so a plain scan is enough.
+local function DropOldest(list)
+  local oldest, oldestDay
+  for name, value in pairs(list) do
+    local day = math.abs(value)
+    if not oldestDay or day < oldestDay then oldest, oldestDay = name, day end
+  end
+  if oldest then list[oldest] = nil end
+end
+
+-- This realm's saved factions, pruned when first read. Nil until storage, the
+-- realm and the date are known, and for a table written by a newer version.
+function Players:SavedList()
+  if self.savedList then return self.savedList end
+  local storage = WF.Storage
+  if not storage or storage.readOnly or type(storage.GetDB) ~= "function" then return nil end
+  local db = storage:GetDB()
+  local realmName = GetGlobal("GetRealmName")
+  local realm = type(realmName) == "function" and realmName() or nil
+  local today = Today()
+  if type(db) ~= "table" or type(realm) ~= "string" or realm == "" or today <= 0 then return nil end
+  local saved = db.playerFactions
+  if type(saved) ~= "table" then
+    saved = { schema = self.SAVED_SCHEMA, realms = {} }
+    db.playerFactions = saved
+  end
+  if saved.schema ~= self.SAVED_SCHEMA or type(saved.realms) ~= "table" then return nil end
+  realm = string.lower(realm)
+  local list = saved.realms[realm]
+  if type(list) ~= "table" then
+    list = {}
+    saved.realms[realm] = list
+  end
+  local count = 0
+  for name, value in pairs(list) do
+    if type(name) ~= "string" or type(value) ~= "number" or value == 0
+        or today - math.abs(value) > self.SAVED_DAYS then
+      list[name] = nil
+    else
+      count = count + 1
+    end
+  end
+  while count > self.SAVED_MAX do
+    DropOldest(list)
+    count = count - 1
+  end
+  self.savedList, self.savedCount = list, count
+  return list
+end
+
+-- Writes at most once a day per name: no table or string is built here.
+function Players:Remember(name, faction)
+  if faction ~= SIDES.A and faction ~= SIDES.H then return end
+  local list = self:SavedList()
+  if not list then return end
+  local value = faction == SIDES.H and -Today() or Today()
+  local old = list[name]
+  if old == value then return end
+  if old == nil then
+    if self.savedCount >= self.SAVED_MAX then
+      DropOldest(list)
+    else
+      self.savedCount = self.savedCount + 1
+    end
+  end
+  list[name] = value
+end
+
+function Players:SavedFaction(name)
+  local list = self:SavedList()
+  local value = list and list[name]
+  if not value then return nil end
+  return value < 0 and SIDES.H or SIDES.A
 end
 
 function Players:Joined()
@@ -103,10 +198,12 @@ function Players:Heard(sender, side, class, now)
     self.info[name] = info
   end
   info.faction = SIDES[side] or info.faction
+  if SIDES[side] then self:Remember(name, SIDES[side]) end
   if type(class) == "string" and class ~= "" then info.class = string.upper((string.gsub(class, "%s", ""))) end
   return info
 end
 
+-- True when heard; then true for a session not heard before.
 function Players:HearFaction(sender, side, session, sequence, now)
   if side ~= "A" and side ~= "H" then return false end
   local name = Players.CleanName(sender)
@@ -116,12 +213,15 @@ function Players:HearFaction(sender, side, session, sequence, now)
   if claim and claim.session == session and claim.sequence >= sequence then return false end
   info = self:Heard(name, nil, nil, now)
   if not info then return false end
+  local newcomer = not claim or claim.session ~= session
   info[side] = { session = session, sequence = sequence, at = now }
   self.dirty = true
-  return true
+  self:Remember(name, (self:SeenFaction(name, now)))
+  return true, newcomer
 end
 
-function Players:Faction(name, now)
+-- What this session shows; false when the claims for a name disagree.
+function Players:SeenFaction(name, now)
   local localFaction = self.localFactions[name]
   if localFaction then return localFaction end
   local info = self.info[name]
@@ -130,6 +230,14 @@ function Players:Faction(name, now)
   local alliance = info.A ~= nil and now - info.A.at <= self.HEARD_TTL
   local horde = info.H ~= nil and now - info.H.at <= self.HEARD_TTL
   if alliance ~= horde then return alliance and SIDES.A or SIDES.H end
+  if alliance then return false end
+end
+
+function Players:Faction(name, now)
+  local faction = self:SeenFaction(name, now)
+  if faction then return faction end
+  if faction == false then return nil end
+  return self:SavedFaction(name)
 end
 
 -- One line of the member list.
@@ -238,6 +346,7 @@ function Players:Read(now)
   local myFaction = self:KnowMyself()
   if self:Joined() then Add(self.me) end
   self:ReadLocalFactions(seen, tags, myFaction)
+  for name, faction in pairs(self.localFactions) do self:Remember(name, faction) end
   table.sort(names)
   self.names, self.tags, self.count = names, tags, #names
   if #names > 0 then self.updatedAt = now end

@@ -1,8 +1,8 @@
 local WF = Warfront
 
 -- Download links of the optional Warfront Companion (decision 0046), shown as
--- plain text to type into a browser: the game cannot open one, and nothing
--- can be copied out of the Unreal client. Opened from the Territory tab, the
+-- plain text to type into a browser (nothing can be copied out of the Unreal
+-- client). Opened from the Territory tab, the
 -- Synchronization drawer and the welcome window while the companion does not
 -- help (Companion:Helping).
 --
@@ -17,6 +17,12 @@ local Download = {
     { label = "Windows and Android", url = "warfront.dpdns.org" },
   },
   WIDTH = 600, LEFT = 14, FIELD_H = 22, TOP = -30, ROW_STEP = 44,
+  -- Installers opened by the paste window's button (fixed names, companion
+  -- repository, worker/web/src/companion.ts).
+  DIRECT = {
+    android = "https://github.com/Tom75VN/UnrealWarfront/releases/latest/download/UnrealWarfront-Companion-android.apk",
+    windows = "https://github.com/Tom75VN/UnrealWarfront/releases/latest/download/Warfront-Companion-win-x64.msi",
+  },
 }
 WF.CompanionDownload = Download
 
@@ -39,6 +45,15 @@ end
 function Download.Wanted()
   local companion = WF.Companion
   return Download.Available() and companion ~= nil and not companion:Helping()
+end
+
+-- Opens this platform's installer in the device's browser.
+function Download.Open()
+  local web = WF.WebSync
+  local android = web and web.OnAndroid and web.OnAndroid()
+  local ok, err = pcall(GetGlobal("LaunchURL"), Download.DIRECT[android and "android" or "windows"])
+  if not ok and WF.RecordError then WF.RecordError("LaunchURL", err) end
+  return ok
 end
 
 function Download:Build()

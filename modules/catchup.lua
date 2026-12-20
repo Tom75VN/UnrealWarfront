@@ -75,6 +75,7 @@ Catchup.ANSWER = ANSWER
 -- Decision UW-0009: a series that heard no answer at all may have met only
 -- clients under SENIORITY. Once, SENIORITY + U(0, LATE_SPREAD) s after its
 -- start, a late series asks again: whoever was there is senior by then.
+-- Decision UW-0019: the same when an owner is still unconfirmed at its end.
 local LATE_SPREAD = 60
 -- Rule R14 with two answers: drop ours after two answers carrying our own
 -- hash, or four answers of any hash, for that map.
@@ -935,7 +936,7 @@ function Catchup:Tick(now)
       end
     else
       self.sentAt = nil
-      if self.lateArmed and not self.seriesHeard and self.lastSeriesAt then
+      if self.lateArmed and self.lastSeriesAt and (not self.seriesHeard or self:HintAge(now)) then
         self.lateAt = math.max(now, self.lastSeriesAt + SENIORITY + math.random() * LATE_SPREAD)
       end
       self.lateArmed = nil

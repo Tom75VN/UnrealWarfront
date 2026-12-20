@@ -315,7 +315,9 @@ local canary = {
   ACK_DELAY = 1, ACK_SPREAD = 4, ACK_GAP = 30, ackAt = nil, lastAckAt = nil,
   target = nil, generation = 0, hearers = {}, hearerCount = 0,
 }
-local playerFaction = { JOIN_SPREAD = 30, INTERVAL = 300, SPREAD = 60 }
+-- REPLY_*: our line comes early for a player not heard yet (decision UW-0018).
+local playerFaction = { JOIN_SPREAD = 30, INTERVAL = 300, SPREAD = 60,
+  REPLY_DELAY = 5, REPLY_SPREAD = 25, REPLY_GAP = 60 }
 
 local function ChannelTarget()
   local p2p = WF.P2PTest
@@ -484,6 +486,15 @@ Wire = function(id, session, sequence, body)
   return p2p.ChannelWire(id, session, sequence, body)
 end
 
+-- Only ever brings the next line forward, never within REPLY_GAP of the last.
+function playerFaction.Reply(now)
+  if not playerFaction.nextAt then return end
+  local at = now + playerFaction.REPLY_DELAY
+  if playerFaction.sentAt then at = math.max(at, playerFaction.sentAt + playerFaction.REPLY_GAP) end
+  at = at + mathRandom() * playerFaction.REPLY_SPREAD
+  if at < playerFaction.nextAt then playerFaction.nextAt = at end
+end
+
 local function PlayerFactionTick(now)
   if not WF.Players then return end
   local target = canary.target
@@ -499,7 +510,7 @@ local function PlayerFactionTick(now)
   if (side ~= "A" and side ~= "H") or not session or not storage.NextSequence then return end
   local sequence = storage:NextSequence()
   local line = sequence and Wire("PF", session, sequence, side)
-  if line then SubmitChannel(line, "player-faction") end
+  if line and SubmitChannel(line, "player-faction") then playerFaction.sentAt = now end
 end
 
 local function RelayClass(id, body)
@@ -1341,8 +1352,10 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
     local ticket = WF.Ticket
     if ticket and type(ticket.Admit) == "function" and not ticket:Admit(identity, parsed.id, now, true) then return false end
     local players = WF.Players
-    if players then return players:HearFaction(sender, parsed.data, parsed.session, parsed.sequence, now) end
-    return false
+    if not players then return false end
+    local heard, newcomer = players:HearFaction(sender, parsed.data, parsed.session, parsed.sequence, now)
+    if newcomer then playerFaction.Reply(now) end
+    return heard
   end
   if chatType == "CHANNEL" then
     if not p2p.IsCaptureId(parsed.id) and not GROUP_LINES[parsed.id] and parsed.id ~= "GF" and parsed.id ~= "SR"

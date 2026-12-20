@@ -6,6 +6,26 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.2.2", date = "2026-12-20", sections = {
+    { "Added", {
+      "Sync: the paste window has a Download the Companion button for automatic sync on Windows or Android.",
+    } },
+    { "Changed", {
+      "Sync: the web page now opens only when you log in, not after reloading the interface.",
+      "Sync: with the Android Companion set up, the web page never opens; the app syncs instead.",
+      "Players tab: faction flags of players seen in the last 30 days now show right after you log in.",
+    } },
+    { "Fixed", {
+      "Map: a campaign circle showed no capture progress while the other faction was taking its zone.",
+      "Territory tab: after logging in, a captured place could show Unconfirmed for over ten minutes.",
+      "Players tab: players with Chinese, Russian or accented names showed no faction flag.",
+      "Players tab: after logging in, faction flags took several minutes to appear beside other players.",
+      "Journal: the same capture could be listed again after each login; the extra copies are now removed.",
+    } },
+    { "Fixed: Mobile", {
+      "The HUD button could not be moved all the way to the right or top of the screen.",
+    } },
+  } },
   { version = "0.2.1", date = "2026-12-19", sections = {
     { "Added", {
       "Sync: your gold, wood, food and army now follow your character between your devices.",
