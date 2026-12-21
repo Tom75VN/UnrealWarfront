@@ -19,6 +19,9 @@ WF.HudButton = Hud
 -- WarfrontDB.settings.hudButtonPos. Without a saved place it sits below the
 -- Quick Menu button when the client shows one, else near the top right corner
 -- (FALLBACK_*: not measured, the player moves it).
+-- With unrealUI the button is also an anchor of its Edit Mode. The anchor then
+-- carries the place (unrealUI moves, sizes and resets it) and the button sits
+-- on it; the shares above follow, so the spot stays without unrealUI.
 local NAME = "WarfrontHudButton"
 local ICON_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon"
 local QUICK_MENU = "QuickActionsButton"
@@ -32,6 +35,7 @@ local GRACE = 0.35 -- a click this soon after a move starts or moves is not a ta
 local TOUCH_GAP = 0.2 -- a cursor move after this pause is a new touch
 local MAX_JUMP = 120 -- and so is a longer jump, UIParent units
 local POLL = 0.25
+local MOVER_ID = "warfront.hudbutton" -- unrealUI's saved key: never rename
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -124,6 +128,7 @@ local function Locked()
 end
 
 function Hud:Size()
+  if self.anchor then return self.base * (self.factor or 1) end
   local _, _, side = QuickMenu()
   if side then return side * ICON_SHARE end
   return DEFAULT_SIZE
@@ -148,8 +153,10 @@ end
 function Hud:SetCentre(x, y)
   local parent = GetGlobal("UIParent")
   if not self.frame or not parent then return end
-  self.frame:ClearAllPoints()
-  self.frame:SetPoint("CENTER", parent, "BOTTOMLEFT", x, y)
+  local target = self.anchor or self.frame
+  local ratio = self.anchor and ScaleOf(target) / ScaleOf(parent) or 1
+  target:ClearAllPoints()
+  target:SetPoint("CENTER", parent, "BOTTOMLEFT", x / ratio, y / ratio)
 end
 
 function Hud:SavedPosition()
@@ -173,29 +180,116 @@ function Hud:SavePosition(sx, sy)
   settings.hudButtonPos = { x = sx, y = sy }
 end
 
--- Where the player put it, else below the Quick Menu button, else the corner;
--- always inside the screen.
+-- Below the Quick Menu button, else the top right corner.
+local function DefaultSpot(w, h)
+  local x, y, side = QuickMenu()
+  if not x then return w + FALLBACK_X, h + FALLBACK_Y end
+  y = y - side * 1.2
+  if y - side / 2 < 0 then y = y + side * 2.4 end
+  return x, y
+end
+
+-- Where the player put it, else the default spot; always inside the screen.
+-- With an anchor, on it.
 function Hud:Place(w, h)
   if not w then w, h = Screen() end
   if not self.frame or not w then return end
+  if self.anchor then
+    self.frame:ClearAllPoints()
+    self.frame:SetPoint("CENTER", self.anchor, "CENTER", 0, 0)
+    self.fromSave = true
+    self.screenW, self.screenH = w, h
+    return
+  end
   local sx, sy = self:SavedPosition()
   local x, y
   if sx ~= nil and sy ~= nil then
     x, y = sx * w, sy * h
     self.fromSave = true
   else
-    local side
-    x, y, side = QuickMenu()
-    if x then
-      y = y - side * 1.2
-      if y - side / 2 < 0 then y = y + side * 2.4 end
-    else
-      x, y = w + FALLBACK_X, h + FALLBACK_Y
-    end
+    x, y = DefaultSpot(w, h)
     self.fromSave = false
   end
   self:SetCentre(self:Keep(x, y, w, h))
   self.screenW, self.screenH = w, h
+end
+
+-- unrealUI's Edit Mode -------------------------------------------------------
+
+local function Host()
+  local host = GetGlobal("UnrealUI")
+  if type(host) ~= "table" or type(host.db) ~= "table" then return nil end
+  if type(host.RegisterMover) ~= "function" or type(host.GetPosition) ~= "function"
+    or type(host.SavePosition) ~= "function" or type(host.IsUnlocked) ~= "function" then return nil end
+  return host
+end
+
+function Hud:Editing()
+  return self.host and self.host.IsUnlocked() and true or false
+end
+
+-- Once, when unrealUI's profile is loaded. A spot saved before the anchor
+-- existed becomes its first place.
+function Hud:Register(w, h)
+  if self.anchor or self.hostFailed then return end
+  local host = Host()
+  local create, parent = GetGlobal("CreateFrame"), GetGlobal("UIParent")
+  if not host or type(create) ~= "function" or not parent then return end
+  local base = math.floor(self:Size() + 0.5)
+  local x, y = DefaultSpot(w, h)
+  x, y = self:Keep(x, y, w, h)
+  local default = { point = "CENTER", relativePoint = "BOTTOMLEFT",
+    x = math.floor(x + 0.5), y = math.floor(y + 0.5) }
+  local sx, sy = self:SavedPosition()
+  if sx and not host.GetPosition(MOVER_ID) then
+    host.SavePosition(MOVER_ID, "CENTER", "BOTTOMLEFT", sx * w, sy * h)
+  end
+  local anchor = create("Frame", NAME .. "Anchor", parent)
+  anchor:SetWidth(base)
+  anchor:SetHeight(base)
+  anchor:SetPoint(default.point, parent, default.relativePoint, default.x, default.y)
+  self.anchor, self.base, self.host = anchor, base, host
+  local ok, entry = pcall(host.RegisterMover, MOVER_ID, anchor, {
+    label = "Warfront",
+    default = default,
+    visible = function() return Hud:Enabled() end,
+    inputStrata = "HIGH",
+    scalable = true,
+    sizeBase = base,
+    onScale = function(factor)
+      Hud.factor = factor
+      if Hud.frame then Hud:Layout(Hud:Size()) end
+    end,
+    resettable = true,
+    resetScale = true,
+    alignGroup = "mobilehud",
+  })
+  if not ok or not entry then
+    self.anchor, self.host, self.factor, self.hostFailed = nil, nil, nil, true
+    return
+  end
+  self.screenW = nil -- placed again, on the anchor
+end
+
+-- Keeps the saved shares on the anchor after unrealUI moved or reset it.
+function Hud:Follow(w, h)
+  local x, y = self.anchor:GetCenter()
+  if type(x) ~= "number" or type(y) ~= "number" then return end
+  local ratio = ScaleOf(self.anchor) / ScaleOf(GetGlobal("UIParent"))
+  x, y = x * ratio, y * ratio
+  if self.seenX and (math.abs(x - self.seenX) > 0.5 or math.abs(y - self.seenY) > 0.5) then
+    self:SavePosition(x / w, y / h)
+  end
+  self.seenX, self.seenY = x, y
+end
+
+-- A hold move: saved here, and in the anchor's store when there is one.
+function Hud:Moved(x, y, w, h)
+  self:SavePosition(x / w, y / h)
+  if not self.anchor then return end
+  local ratio = ScaleOf(self.anchor) / ScaleOf(GetGlobal("UIParent"))
+  self.host.SavePosition(MOVER_ID, "CENTER", "BOTTOMLEFT", x / ratio, y / ratio)
+  self.seenX, self.seenY = x, y
 end
 
 -- Moving ---------------------------------------------------------------------
@@ -224,7 +318,7 @@ local function Hold()
           self.movedAt, self.held = now, false
           self:SetCentre(self.x, self.y)
           -- savedvariables.reload_skips_player_logout_writes
-          self:SavePosition(self.x / w, self.y / h)
+          self:Moved(self.x, self.y, w, h)
         end
       end
     end
@@ -286,7 +380,7 @@ function Hud:EndMove()
   local w, h = Screen()
   if w and self.x then
     -- savedvariables.reload_skips_player_logout_writes
-    self:SavePosition(self.x / w, self.y / h)
+    self:Moved(self.x, self.y, w, h)
   end
   self.moving, self.pressed, self.held = false, false, false
   self.ignoreUntil = Now() + GRACE
@@ -340,7 +434,7 @@ function Hud:Build()
 end
 
 -- Shown while the client shows its Quick Menu button (it hides the HUD for a
--- cinematic or the map), or always when the client has none.
+-- cinematic or the map), or always when the client has none, and in Edit Mode.
 function Hud:Refresh()
   local frame = self.frame
   if not frame then return end
@@ -349,8 +443,16 @@ function Hud:Refresh()
     if frame:IsShown() then frame:Hide() end
     return
   end
+  -- In Edit Mode a tap selects the anchor, not the button.
+  local editing = self:Editing()
+  if editing ~= (self.editing or false) then
+    self.editing = editing
+    if editing and self.moving then self:EndMove() end
+    self.pressed = false
+    frame:EnableMouse(not editing)
+  end
   local button = GetGlobal(QUICK_MENU)
-  local visible = not button or (button.IsVisible and button:IsVisible() and true or false)
+  local visible = editing or not button or (button.IsVisible and button:IsVisible() and true or false)
   if not visible then
     if self.moving then self:EndMove() end
     if frame:IsShown() then frame:Hide() end
@@ -358,6 +460,7 @@ function Hud:Refresh()
   end
   local w, h = Screen()
   if not w then return end
+  if not self.anchor then self:Register(w, h) end
   self:Layout(self:Size())
   -- SetPoint on a hidden frame does not always take on this client: show first,
   -- then place. After a reload the first Place used to run while hidden, so the
@@ -370,6 +473,7 @@ function Hud:Refresh()
   if not self.moving and (not shown or pending or w ~= self.screenW or h ~= self.screenH) then
     self:Place(w, h)
   end
+  if self.anchor and not self.moving then self:Follow(w, h) end
 end
 
 function Hud:ApplyVisibility()

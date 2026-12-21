@@ -9,7 +9,7 @@
 ## IconTexture: Interface\AddOns\unrealWarfront\media\Textures\UI\WarfrontMinimapIcon
 ## Author: Tom
 ## X-Copyright: (c) 2026 Tom. All rights reserved.
-## Version: 0.2.2
+## Version: 0.3.0
 ## SavedVariables: WarfrontDB, WarfrontJournal
 ## SavedVariablesPerCharacter: WarfrontImport
 ## OptionalDeps: unrealWarfront_Cloud
@@ -98,4 +98,5 @@ modules\channel_autojoin.lua
 modules\transport.lua
 modules\group_finder.lua
 modules\score_rows.lua
+modules\confirms.lua
 modules\traffic.lua

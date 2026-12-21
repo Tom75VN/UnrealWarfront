@@ -159,8 +159,8 @@ local function ShowAreaTooltip(canvas, area)
       tooltip:AddLine(info.detail, 0.8, 0.8, 0.8, true)
     end
     if info and (info.nH or 0) + (info.nA or 0) > 0 then
-      tooltip:AddDoubleLine("Players inside", "|cffe64033" .. info.nH .. " Horde|r  |cff408cff"
-        .. info.nA .. " Alliance|r", 0.8, 0.8, 0.8, 1, 1, 1)
+      tooltip:AddDoubleLine("Players inside", "|cffe64033" .. info.nH .. " " .. WF.L("Horde") .. "|r  |cff408cff"
+        .. info.nA .. " " .. WF.L("Alliance") .. "|r", 0.8, 0.8, 0.8, 1, 1, 1)
     end
     if info and info.here then tooltip:AddLine("You are here", 0.3, 1, 0.3) end
     -- Resource POIs: their shared stock, never an owner (decision 0048).

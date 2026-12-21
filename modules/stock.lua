@@ -14,9 +14,12 @@ WF.Stock = Stock
 -- Resource POIs are never captured: the authority is only the present client
 -- that computes the stock and announces it, of either faction. Values from the
 -- V1 balance sheet (decision 0047, tools/balance_sim.py BALANCE).
-local GATHER_TICK = 10
+local GATHER_TICK = 6 -- the sheet says 10 s
 local GATHER_AMOUNT = 5
-local GATHER_PER_MINUTE = GATHER_AMOUNT * 60 / GATHER_TICK
+-- What one gatherer takes off a shared stock per minute (decision UW-0024). All
+-- clients compute stocks with it: it stays apart from the pace a player is paid,
+-- and changing it needs a new channel level.
+local DRAIN_PER_MINUTE = 30
 local TYPES = {
   GOLD_MINE = { capacity = 320, regen = 9, resource = "gold", name = "Gold" },
   FARM = { capacity = 320, regen = 9, resource = "food", name = "Food" },
@@ -116,10 +119,10 @@ function Stock:GetState(id)
   return st
 end
 
--- stock(t) = clamp(stock + (regen - 30 x n) x elapsed / 60): every client
+-- stock(t) = clamp(stock + (regen - DRAIN_PER_MINUTE x n) x elapsed / 60): every client
 -- extrapolates the last accepted state the same way.
 function Stock.Level(st, info, now)
-  local rate = info.regen - GATHER_PER_MINUTE * st.n
+  local rate = info.regen - DRAIN_PER_MINUTE * st.n
   -- Whole units only, rounded toward zero: re-anchoring every 30 s then never
   -- drains more than the gatherers took.
   local delta = rate * math.max(0, now - st.at) / 60
@@ -133,7 +136,7 @@ end
 -- Moves the anchor to now, whole units only; the fraction of the unit under way
 -- stays in st.at, so re-anchoring every 30 s neither adds nor loses resources.
 local function Anchor(st, info, now)
-  local rate = info.regen - GATHER_PER_MINUTE * st.n
+  local rate = info.regen - DRAIN_PER_MINUTE * st.n
   local delta = rate * math.max(0, now - st.at) / 60
   local whole
   if delta < 0 then whole = -Floor(-delta) else whole = Floor(delta) end
@@ -376,7 +379,7 @@ function Stock:CheckPlausible(st, f, now)
   if f.stock > st.stock + info.regen * elapsed / 60 + PLAUSIBILITY_SLACK then
     return false, "implausible stock rise"
   end
-  if f.stock < st.stock - GATHER_PER_MINUTE * MAX_GATHERERS * elapsed / 60 - PLAUSIBILITY_SLACK then
+  if f.stock < st.stock - DRAIN_PER_MINUTE * MAX_GATHERERS * elapsed / 60 - PLAUSIBILITY_SLACK then
     return false, "implausible stock drop"
   end
   return true
@@ -531,7 +534,7 @@ function Stock:UpdateHere(now, force)
   end
 end
 
--- The local 10 s tick credits this character only, from its own extrapolation;
+-- The local gathering tick credits this character only, from its own extrapolation;
 -- no message handler ever credits anything (rule R4).
 function Stock:Gather(now)
   local here = self.here

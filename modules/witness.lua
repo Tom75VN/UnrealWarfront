@@ -187,6 +187,11 @@ function Witness:Note(sender, kind, poi, generation, owner, participants)
   end
   self.recorded = self.recorded + 1
   Record("WITNESS", { sender = sender, kind = kind, id = poi, generation = generation })
+  -- Said to the other players (decision UW-0021).
+  if kind == "CAPTURED" and WF.Confirms then
+    local ok, err = pcall(WF.Confirms.OnWitness, WF.Confirms, sender, poi, generation, participants)
+    if not ok and WF.RecordError then WF.RecordError("confirms", err) end
+  end
   return true
 end
 

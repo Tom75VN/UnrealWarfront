@@ -37,7 +37,8 @@ local function Num(n)
 end
 
 local function Plural(n, word)
-  return Num(n) .. " " .. word .. (n == 1 and "" or "s")
+  local source = "%s " .. word .. (n == 1 and "" or "s")
+  return WF.L(source, Num(n))
 end
 
 -- 180 -> "3 min", 117 -> "1 min 57 s", 10800 -> "3 hours", 1209600 -> "14 days".
@@ -45,9 +46,9 @@ local function Time(seconds)
   seconds = math.floor((seconds or 0) + 0.5)
   if seconds > 86400 and seconds % 86400 == 0 then return Plural(seconds / 86400, "day") end
   if seconds >= 3600 and seconds % 3600 == 0 then return Plural(seconds / 3600, "hour") end
-  if seconds >= 60 and seconds % 60 == 0 then return Num(seconds / 60) .. " min" end
-  if seconds > 60 then return Num(math.floor(seconds / 60)) .. " min " .. (seconds % 60) .. " s" end
-  return seconds .. " s"
+  if seconds >= 60 and seconds % 60 == 0 then return WF.L("%s min", Num(seconds / 60)) end
+  if seconds > 60 then return WF.L("%s min %s s", Num(math.floor(seconds / 60)), seconds % 60) end
+  return WF.L("%s s", seconds)
 end
 
 local function Unit(key)
@@ -406,8 +407,8 @@ P.network = { title = "Front Network", build = function()
         lines[#lines + 1] = "None placed yet."
       else
         for held = 1, total do
-          lines[#lines + 1] = "- " .. held .. " held: travel -" .. net.Percent(net.TRAVEL_MAX, held, total)
-            .. "%, capture -" .. net.Percent(net.CAPTURE_MAX, held, total) .. "%"
+          lines[#lines + 1] = "- " .. held .. " held: travel +" .. net.Percent(net.TRAVEL_MAX, held, total)
+            .. "%, capture +" .. net.Percent(net.CAPTURE_MAX, held, total) .. "%"
         end
       end
     end
@@ -611,7 +612,7 @@ P.travel = { title = "Travel times", build = function()
     "- Same continent: " .. Time(t.sameContinent) .. ".",
     "- Other continent: " .. Time(t.otherContinent) .. ".",
     "",
-    "Up to -" .. WF.FrontNetwork.TRAVEL_MAX .. "% with your {network|Front Network}.",
+    "Up to +" .. WF.FrontNetwork.TRAVEL_MAX .. "% faster with your {network|Front Network}.",
   }
 end }
 

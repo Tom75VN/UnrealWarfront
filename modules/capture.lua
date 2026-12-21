@@ -137,12 +137,16 @@ local QUOTA_BY_KIND = {
   -- SR: a player's own scoreboard row (decision 0146): channel and guild
   -- copies at most once a minute.
   SR = 4,
+  -- SG: a player's guild row (decision UW-0022), at SR's pace.
+  SG = 4,
   -- RQ, RA: the ruleset question for unknown realms and its answer (decision
   -- 0147): one RQ per 5 minutes and one RA per minute per client.
   RQ = 2, RA = 2,
   -- PW: the other side's online players (decision 0148): one part per 2 s.
   PW = 6,
   PF = 2,
+  -- CF: captures a player saw (decision UW-0021), at most one a minute.
+  CF = 4,
   -- CE, CQ, CL: campaign end, its request and answers (modules/campaign.lua,
   -- decision 0103 § 4b): two CE per confirmation, one CQ a minute, CL one a
   -- second and at most 8 per request.

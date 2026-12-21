@@ -753,7 +753,7 @@ end
 -- Moves `frame` from its top `height` units: only a Button that is a child of
 -- the moved frame receives a drag on the Unreal client. The throwaway
 -- start/stop pair gives the frame a fresh anchor before the real drag.
-function Skin:DragHandle(frame, height, onStop)
+function Skin:DragHandle(frame, height, onStop, onStart)
   local create = GetGlobal("CreateFrame")
   local handle = create("Button", nil, frame)
   handle:SetHeight(height)
@@ -775,8 +775,11 @@ function Skin:DragHandle(frame, height, onStop)
     frame:StopMovingOrSizing()
     frame:StartMoving()
     moving = true
+    if onStart then onStart(frame) end
   end)
   handle:SetScript("OnDragStop", Stop)
+  -- OnDragStop can be missed on the desktop client.
+  handle:SetScript("OnMouseUp", Stop)
   handle:SetScript("OnHide", Stop)
   return handle
 end

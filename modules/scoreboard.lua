@@ -273,9 +273,14 @@ end
 
 -- Rows heard from other players (decision 0146), merged into a current
 -- Players board: a heard row replaces the imported one of the same player
--- when its counters add up to more. Confirmed stays the Worker's alone.
--- Cached per board list, heard revision and region.
+-- when its counters add up to more. Confirmed stays the Worker's alone: on the
+-- confirmed ranking a heard row only fills the counters of a listed player,
+-- never adds one, and the Worker's order is kept. Captures confirmed between
+-- players (decision UW-0021) raise Confirmed and may add a heard row to it.
+-- Cached per board list, heard and confirm revisions and region. Guilds boards
+-- take the live guild rows below the same way (decision UW-0022).
 local heardCache = {}
+local guildCache = {}
 local function Total(source)
   local total = 0
   for index = 1, #STAT_KEYS do
@@ -285,31 +290,121 @@ local function Total(source)
   return total
 end
 
-local function WithHeard(list, listKey, rankKey, region)
+-- Confirmed between players, when above the known value; nil otherwise.
+local function Proven(name, known)
+  local confirms = WF.Confirms
+  local points = confirms and confirms.Points and confirms:Points(name) or nil
+  if points and points > Num(known) then return points end
+  return nil
+end
+
+local function AnyProven()
+  local confirms = WF.Confirms
+  return confirms ~= nil and type(confirms.Any) == "function" and confirms:Any()
+end
+
+-- One live row per guild: the counters its members sent plus our own.
+-- Confirmed sums each member's captures confirmed between players, at most
+-- their conquests in that guild; nil when none. Returns the rows (by name
+-- order of their key) and the same by key.
+local function LiveGuilds(region)
   local heard = WF.ScoreRows
-  if listKey == "confirmed" or not heard or type(heard.Rows) ~= "function" then return list end
-  local rows = heard:Rows()
-  if #rows == 0 then return list end
-  local cached = heardCache[listKey]
-  if cached and cached.list == list and cached.revision == heard.revision and cached.region == region then
+  local rows = heard and type(heard.GuildRows) == "function" and heard:GuildRows() or {}
+  local me = WF.Capture and WF.Capture:Me() or nil
+  local record = me and WF.WarRecord and WF.WarRecord:Current()
+  local mine, ownTotal = {}, 0
+  if record and type(record.guilds) == "table" then
+    for key, bucket in pairs(record.guilds) do
+      if type(bucket) == "table" and type(bucket.name) == "string" then
+        local stats = Scoreboard.StatsFromRecord(bucket)
+        ownTotal = ownTotal + Total(stats)
+        mine[#mine + 1] = { char = me, guild = key, name = bucket.name, faction = bucket.faction, stats = stats }
+      end
+    end
+  end
+  local proven = AnyProven()
+  local revision, confirms = heard and heard.revision or 0, proven and WF.Confirms.revision or 0
+  if guildCache.list and guildCache.revision == revision and guildCache.confirms == confirms
+    and guildCache.own == ownTotal and guildCache.region == region then
+    return guildCache.list, guildCache.byKey
+  end
+  local list, byKey = {}, {}
+  local function Add(member, stats)
+    local guild = byKey[member.guild]
+    if not guild then
+      guild = { guild = member.guild, name = member.name, faction = member.faction, region = region }
+      byKey[member.guild] = guild
+      list[#list + 1] = guild
+    end
+    -- Two factions may share a guild name: the same pick on every client.
+    if member.faction and (not guild.faction or member.faction < guild.faction) then guild.faction = member.faction end
+    for f = 1, #STAT_KEYS do
+      local key = STAT_KEYS[f]
+      if key ~= "conf" then guild[key] = Num(guild[key]) + Num(stats[key]) end
+    end
+    local points = proven and Proven(member.char)
+    if points then
+      points = math.min(points, Scoreboard.Columns(stats).conquests)
+      if points > 0 then guild.conf = Num(guild.conf) + points end
+    end
+  end
+  for index = 1, #mine do Add(mine[index], mine[index].stats) end
+  for index = 1, #rows do Add(rows[index], rows[index]) end
+  table.sort(list, function(a, b) return a.guild < b.guild end)
+  guildCache = { list = list, byKey = byKey, revision = revision, confirms = confirms, own = ownTotal, region = region }
+  return list, byKey
+end
+
+local function AnyGuildProven(region)
+  if not AnyProven() then return false end
+  local list = LiveGuilds(region)
+  for index = 1, #list do
+    if list[index].conf then return true end
+  end
+  return false
+end
+
+local function WithHeard(list, listKey, rankKey, region, who)
+  local heard = WF.ScoreRows
+  if not heard or type(heard.Rows) ~= "function" then return list end
+  local guilds = who == "guilds"
+  local field = guilds and "guild" or "char"
+  local confirmed = listKey == "confirmed"
+  local rows, byGuild
+  if guilds then rows, byGuild = LiveGuilds(region) else rows = heard:Rows() end
+  local proven = AnyProven()
+  if #rows == 0 and (guilds or not proven) then return list end
+  local confirms = proven and WF.Confirms.revision or 0
+  local cacheKey = who .. listKey
+  local cached = heardCache[cacheKey]
+  if cached and cached.list == list and cached.revision == heard.revision and cached.region == region
+    and cached.confirms == confirms and cached.live == byGuild then
     return cached.merged
+  end
+  -- Confirmed between players for one row, when above its known value.
+  local function Raised(source)
+    if not guilds then return Proven(source.char, source.conf) end
+    local live = byGuild[source.guild]
+    if live and live.conf and live.conf > Num(source.conf) then return live.conf end
+    return nil
   end
   local byKey, merged = {}, {}
   if type(list) == "table" then
     for index = 1, #list do
       local source = list[index]
       merged[#merged + 1] = source
-      if source.char and source.region == region then byKey[source.char] = #merged end
+      if source[field] and source.region == region then byKey[source[field]] = #merged end
     end
   end
   for index = 1, #rows do
     local row = rows[index]
-    local copy = { char = row.char, region = region, faction = row.faction, class = row.class, race = row.race }
+    local copy = { [field] = row[field], name = guilds and row.name or nil, region = region,
+      faction = row.faction, class = row.class, race = row.race }
     for f = 1, #STAT_KEYS do
       local key = STAT_KEYS[f]
       if key ~= "conf" then copy[key] = row[key] end
     end
-    local at = byKey[row.char]
+    local at = byKey[row[field]]
     local columns = Scoreboard.Columns(copy)
     local shown
     if listKey == "pvp" then shown = columns.kills + columns.deaths > 0 else shown = (columns[rankKey] or 0) > 0 end
@@ -318,18 +413,32 @@ local function WithHeard(list, listKey, rankKey, region)
         copy.conf = merged[at].conf
         merged[at] = copy
       end
-    elseif shown then
+    elseif (not confirmed and shown) or (confirmed and Raised(copy)) then
       merged[#merged + 1] = copy
     end
   end
-  local value = {}
-  for index = 1, #merged do value[merged[index]] = Scoreboard.Columns(merged[index])[rankKey] or 0 end
-  table.sort(merged, function(a, b)
-    if value[a] ~= value[b] then return value[a] > value[b] end
-    return tostring(a.char) < tostring(b.char)
-  end)
+  local raised = false
+  for index = 1, #merged do
+    local source = merged[index]
+    local points = source.region == region and Raised(source)
+    if points then
+      local copy = {}
+      for key, value in pairs(source) do copy[key] = value end
+      copy.conf = points
+      merged[index], raised = copy, true
+    end
+  end
+  if not confirmed or raised then
+    local value = {}
+    for index = 1, #merged do value[merged[index]] = Scoreboard.Columns(merged[index])[rankKey] or 0 end
+    table.sort(merged, function(a, b)
+      if value[a] ~= value[b] then return value[a] > value[b] end
+      return tostring(a[field]) < tostring(b[field])
+    end)
+  end
   while #merged > TOP do table.remove(merged) end
-  heardCache[listKey] = { list = list, revision = heard.revision, region = region, merged = merged }
+  heardCache[cacheKey] = { list = list, revision = heard.revision, region = region, confirms = confirms,
+    live = byGuild, merged = merged }
   return merged
 end
 
@@ -346,7 +455,11 @@ function Scoreboard:View(period, who, boardKey, sortKey)
     -- ranking falls back to the claimed one; a chosen sort is kept as is.
     local side = board.fallback and data and data[who]
     local list = type(side) == "table" and side[board.sorts[sortKey]] or nil
-    if board.fallback and (type(list) ~= "table" or #list == 0) then sortKey = board.fallback end
+    local proven = false
+    if period ~= "history" then
+      if who == "guilds" then proven = AnyGuildProven(Region()) else proven = AnyProven() end
+    end
+    if board.fallback and not proven and (type(list) ~= "table" or #list == 0) then sortKey = board.fallback end
   end
   local listKey = board.sorts[sortKey]
   local rankKey = sortKey
@@ -357,8 +470,8 @@ function Scoreboard:View(period, who, boardKey, sortKey)
   local side = data and data[who]
   local list = type(side) == "table" and side[listKey] or nil
   local region = Region()
-  if period ~= "history" and who == "players" then
-    list = WithHeard(list, listKey, rankKey, region)
+  if period ~= "history" then
+    list = WithHeard(list, listKey, rankKey, region, who)
     if type(list) == "table" and #list > 0 then view.empty = false end
   end
   local ownKey
@@ -389,10 +502,25 @@ function Scoreboard:View(period, who, boardKey, sortKey)
       imported = type(data.own) == "table" and data.own or nil
     end
   end
+  -- Our guild's live row when it counts more than the imported one; either
+  -- way the larger Confirmed value.
+  local live
+  if period ~= "history" and who == "guilds" and ownKey then
+    local _, byKey = LiveGuilds(region)
+    live = byKey[ownKey]
+    if live then
+      local conf = math.max(Num(imported and imported.conf), Num(live.conf))
+      local source = (imported and Total(imported) >= Total(live)) and imported or live
+      imported = {}
+      for key, value in pairs(source) do imported[key] = value end
+      if conf > 0 then imported.conf = conf end
+    end
+  end
   local own
   if period ~= "history" and who == "players" and localStats then
-    -- Current campaign: local values, the imported Confirmed value.
+    -- Current campaign: local values, the larger Confirmed value.
     localStats.conf = imported and imported.conf or nil
+    localStats.conf = Proven(ownKey, localStats.conf) or localStats.conf
     own = RowFrom(localStats, who)
     own.name, own.key, own.region = ownKey, ownKey, region
     local _, char = WF.WarRecord:Current()

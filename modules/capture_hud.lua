@@ -60,9 +60,12 @@ local TITLE_WIDTH = WIDTH - 2 * (TOGGLE_SIZE + TOGGLE_INSET + 2)
 local WIDE_WIDTH = WIDTH - 2 * PAD
 local LINE_WIDTH = WIDE_WIDTH
 local MEDAL_BACKGROUND = { 0.09, 0.08, 0.07 }
+local CAPTURE_SIDES = { H = "HORDE", A = "ALLIANCE" }
 local BANNER_WIDTH, BANNER_HEIGHT = 540, 56
 local BANNER_SHOWN = 5
 local BANNER_FADE = 1.5
+local TOUCH_REST = 1.5 -- seconds without a move that end a touch drag
+local TOUCH_JUMP = 120 -- a longer cursor jump is another touch, UIParent units
 local BANNER_TEXTURES = {
   A = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Alert\\AlertAlliance",
   H = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Alert\\AlertHorde",
@@ -232,10 +235,15 @@ function HUD:Build()
   medal.disc:SetWidth(MEDAL_SIZE * 13 / 16)
   medal.disc:SetHeight(MEDAL_SIZE * 13 / 16)
   medal.disc:SetPoint("CENTER", medal, "CENTER", 0, 0)
-  medal.icon = medal:CreateTexture(nil, "ARTWORK")
+  -- 1.12 has no texture sublevels: the picture sits a layer under its
+  -- capture fill.
+  medal.icon = medal:CreateTexture(nil, "BORDER")
   medal.icon:SetWidth(MEDAL_ICON_WIDTH)
   medal.icon:SetHeight(MEDAL_ICON_HEIGHT)
   medal.icon:SetPoint("CENTER", medal, "CENTER", 0, 0)
+  medal.fill = medal:CreateTexture(nil, "ARTWORK")
+  medal.fill:SetHeight(MEDAL_ICON_HEIGHT)
+  medal.fill:Hide()
   medal.ring = medal:CreateTexture(nil, "OVERLAY")
   medal.ring:SetAllPoints(medal)
   if skin then
@@ -670,17 +678,45 @@ local function SetCrest(texture, piece)
   end
 end
 
--- The resource POI picture, inside the medallion just above the title.
--- The POI's map picture: same owner color, half-capture state and Settlement
--- level as on the world map and minimap.
-local function SetPOICrest(medal, area)
+-- The challenger's picture over the medallion's, cut sideways to its capture
+-- progress, from the same side as its bar: Alliance left, Horde right.
+local function SetPOIFill(medal, area, challenger, level, fraction)
+  local map, fill = WF.Map, medal.fill
+  local side = challenger == "H" and "RIGHT" or "LEFT"
+  local path, left, right, top, bottom, share
+  if fraction > 0 then
+    local column = map.POI_ICON_COLUMNS[CAPTURE_SIDES[challenger]]
+    path, left, right, top, bottom, share = map.GetIconFill(area.type, column, level, fraction, side == "RIGHT")
+  end
+  if path and (fill.wfPath ~= path or fill.wfLeft ~= left or fill.wfRight ~= right or fill.wfTop ~= top) then
+    fill:SetTexture(path)
+    fill:SetTexCoord(left, right, top, bottom)
+    fill:SetWidth(mathMax(1, MEDAL_ICON_WIDTH * share))
+    fill:ClearAllPoints()
+    fill:SetPoint(side, medal.icon, side, 0, 0)
+    fill.wfPath, fill.wfLeft, fill.wfRight, fill.wfTop = path, left, right, top
+  end
+  SetShown(fill, path ~= nil)
+end
+
+-- The POI picture, inside the medallion just above the title: the map's
+-- picture at rest; while a challenger captures, the owner's picture filled
+-- with the challenger's color.
+local function SetPOICrest(medal, area, owner, view)
   local map = WF.Map
   if not map or type(map.GetIcon) ~= "function" or not area then
     SetShown(medal, false)
     return
   end
   local level = map.SettlementLevel and map.SettlementLevel(area) or nil
-  local path, left, right, top, bottom = map.GetIcon(area.type, area.colorKey, area.iconColumn, level)
+  local challenger, fraction = view and view.challenger, 0
+  if CAPTURE_SIDES[challenger] and challenger ~= owner then
+    fraction = mathMin(1, (view.progress or 0) / 1000)
+  end
+  local column = area.iconColumn
+  if fraction > 0 then column = map.POI_ICON_COLUMNS[CAPTURE_SIDES[owner] or ""] or 0 end
+  SetPOIFill(medal, area, challenger, level, fraction)
+  local path, left, right, top, bottom = map.GetIcon(area.type, area.colorKey, column, level)
   if not path then
     SetShown(medal, false)
     return
@@ -869,18 +905,18 @@ function HUD:Update()
   end
   local owner = view and view.owner or Capture:GetOwner(data.id)
   SetText(self.title, AreaName(data.area))
-  SetPOICrest(self.medal, data.area)
+  SetPOICrest(self.medal, data.area, owner, view)
 
   if view then
     local horde, alliance = HUD.Shares(view)
     self:SetShares(horde, alliance)
     local percent = ""
     if view.challenger ~= "-" then
-      percent = " - " .. FactionName(view.challenger) .. " " .. mathFloor(view.progress / 10) .. "%"
+      percent = " - " .. WF.L(FactionName(view.challenger)) .. " " .. mathFloor(view.progress / 10) .. "%"
     end
     local mode = Capture:ModeText(view)
     if mode == "Controlled by " .. FactionName(owner) then mode = "" end
-    SetText(self.mode, mode .. percent)
+    SetText(self.mode, WF.L(mode) .. percent)
     if self.countHIcon then
       SetText(self.info, "")
       SetText(self.countH, tostring(view.nH))
@@ -954,6 +990,85 @@ local function SetBannerSide(slice, side)
     (BANNER_PIECE_X + BANNER_PIECE_W) / BANNER_TEX_W, y0, y1)
 end
 
+-- Where the player dragged the banner, as shares of the screen
+-- (WarfrontDB.settings.alertBannerX/Y, centre from the bottom-left corner).
+local function ScreenSize()
+  local left, right = tonumber(UIParent:GetLeft()), tonumber(UIParent:GetRight())
+  local bottom, top = tonumber(UIParent:GetBottom()), tonumber(UIParent:GetTop())
+  if not (left and right and bottom and top) or right <= left or top <= bottom then return nil end
+  return right - left, top - bottom
+end
+
+local function SaveBannerPlace(banner)
+  banner.dragged = false
+  banner.shownAt = WF.Now and WF.Now() or 0
+  local settings, w, h = Settings(), ScreenSize()
+  local x, y = banner:GetCenter()
+  if not settings or not w or type(x) ~= "number" or type(y) ~= "number" then return end
+  settings.alertBannerX = mathMax(0, mathMin(1, x / w))
+  settings.alertBannerY = mathMax(0, mathMin(1, y / h))
+end
+
+local function PlaceBanner(banner)
+  local settings, w, h = Settings(), ScreenSize()
+  local x = settings and tonumber(settings.alertBannerX)
+  local y = settings and tonumber(settings.alertBannerY)
+  if not w or not x or not y then return end
+  -- The whole banner stays on the screen.
+  local halfW, halfH = BANNER_WIDTH / 2, BANNER_HEIGHT / 2
+  banner:ClearAllPoints()
+  banner:SetPoint("CENTER", UIParent, "BOTTOMLEFT", mathMax(halfW, mathMin(w - halfW, x * w)),
+    mathMax(halfH, mathMin(h - halfH, y * h)))
+end
+
+-- Mobile: a moving touch sends no mouse event to any frame (compat
+-- GetCursorPosition), so the banner follows the cursor from the press until
+-- the finger rests or another touch lands elsewhere.
+local function Cursor()
+  local cursor = GetGlobal("GetCursorPosition")
+  if type(cursor) ~= "function" then return nil end
+  local x, y = cursor()
+  if type(x) ~= "number" or type(y) ~= "number" then return nil end
+  local scale = tonumber(UIParent:GetEffectiveScale())
+  if not scale or scale <= 0 then scale = 1 end
+  return x / scale, y / scale
+end
+
+local function EndTouch(banner)
+  if not banner.touch then return end
+  banner.touch, banner.dragged = nil, false
+  banner.shownAt = WF.Now and WF.Now() or 0
+end
+
+local function BeginTouch(banner)
+  local x, y = Cursor()
+  local cx, cy = banner:GetCenter()
+  if not x or type(cx) ~= "number" or type(cy) ~= "number" then return end
+  banner.dragged = true
+  banner.touch = { x = x, y = y, cx = cx, cy = cy, at = WF.Now and WF.Now() or 0 }
+end
+
+local function FollowTouch(banner, now)
+  local touch = banner.touch
+  local x, y = Cursor()
+  if not x or (x == touch.x and y == touch.y) then
+    if now - touch.at >= TOUCH_REST then EndTouch(banner) end
+    return
+  end
+  local dx, dy = x - touch.x, y - touch.y
+  if dx * dx + dy * dy > TOUCH_JUMP * TOUCH_JUMP then
+    EndTouch(banner)
+    return
+  end
+  touch.x, touch.y, touch.at = x, y, now
+  touch.cx, touch.cy = touch.cx + dx, touch.cy + dy
+  local settings, w, h = Settings(), ScreenSize()
+  if not settings or not w then return end
+  settings.alertBannerX = mathMax(0, mathMin(1, touch.cx / w))
+  settings.alertBannerY = mathMax(0, mathMin(1, touch.cy / h))
+  PlaceBanner(banner)
+end
+
 -- Centre-screen banner: red for Horde, blue for Alliance and grey for neutral,
 -- with the matching flag on both ends; it fades out by itself.
 function HUD:BuildBanner()
@@ -986,8 +1101,25 @@ function HUD:BuildBanner()
     banner.alpha = alpha
     for index = 1, #faded do faded[index]:SetAlpha(alpha) end
   end
+  -- Dragged by the mouse or a finger; it stays up while it is held.
+  if WF.Compat and WF.Compat.IsMobile and WF.Compat.IsMobile() then
+    local handle = create("Button", nil, banner)
+    handle:SetAllPoints(banner)
+    handle:SetFrameLevel((banner:GetFrameLevel() or 0) + 1)
+    handle:SetScript("OnMouseDown", function() BeginTouch(banner) end)
+    handle:SetScript("OnHide", function() EndTouch(banner) end)
+    banner.handle = handle
+  else
+    skin:DragHandle(banner, BANNER_HEIGHT, SaveBannerPlace, function() banner.dragged = true end)
+  end
   banner:SetScript("OnUpdate", function()
     local now = WF.Now and WF.Now() or 0
+    if banner.touch then FollowTouch(banner, now) end
+    if banner.dragged then
+      banner.shownAt = now
+      banner.Fade(1)
+      return
+    end
     local age = now - (banner.shownAt or now)
     if age >= BANNER_SHOWN + BANNER_FADE then
       banner:Hide()
@@ -1021,6 +1153,8 @@ function HUD:ShowAlert(text, title, side, playSound, category)
     banner.shownAt = WF.Now and WF.Now() or 0
     banner.Fade(1)
     banner:Show()
+    -- After Show: SetPoint on a hidden frame does not always take on this client.
+    if not banner.dragged then PlaceBanner(banner) end
     shown, waits = true, true
   end
   local raidFrame = not shown and GetGlobal("RaidWarningFrame")
@@ -1052,7 +1186,7 @@ function HUD:OnCaptureEvent(kind, id, side, previousOwner)
   local where = AreaName(area) .. " (" .. tostring(area.map) .. ")"
   if kind == "ALERT" then
     WF.Alerts:Push("captures", "The " .. FactionName(side) .. " is attacking " .. where .. "!",
-      { title = "Enemy capture at " .. AreaName(area) .. "!", side = side, sound = true })
+      { kind = "attack", title = "Enemy capture at " .. AreaName(area) .. "!", side = side, sound = true })
   elseif kind == "CAPTURED" then
     local verb = previousOwner == "N" and " captured the neutral place " or " captured "
     local text = "The " .. FactionName(side) .. verb .. where .. "."
@@ -1062,15 +1196,15 @@ function HUD:OnCaptureEvent(kind, id, side, previousOwner)
     local generation = Capture.captured and Capture.captured[id]
     local key = generation and (id .. ":" .. generation) or nil
     if side == mine then
-      WF.Alerts:Push("captures", text, { title = titles and titles[1] or "Territory captured", side = side, historyTitle = true, key = key })
+      WF.Alerts:Push("captures", text,
+        { kind = "won", title = titles and titles[1] or "Territory captured", side = side, historyTitle = true, key = key })
     elseif previousOwner == mine then
-      WF.Alerts:Push("captures", text, { title = titles and titles[2] or "Territory lost", side = side, sound = true, historyTitle = true, key = key })
-    elseif previousOwner == "N" then
-      -- Enemy capture of a neutral place: Journal and chat, no banner (2026-11-23).
-      if WF.AlertHistory then WF.AlertHistory:Add("captures", text, side, nil, key) end
-      if WF.Print then WF.Print(text) end
-    elseif WF.Print then
-      WF.Print(text)
+      WF.Alerts:Push("captures", text,
+        { kind = "lost", title = titles and titles[2] or "Territory lost", side = side, sound = true, historyTitle = true, key = key })
+    else
+      -- A place we did not hold: banner without sound (decision UW-0023).
+      WF.Alerts:Push("captures", text,
+        { kind = "enemy", title = previousOwner == "N" and "Neutral place taken" or "Enemy capture", side = side, key = key })
     end
   end
 end
@@ -1113,7 +1247,8 @@ end
 -- Missed captures from the owner catch-up (decision 0149 § 1). A session-only
 -- baseline of the registry is taken as soon as the owners are loaded (again
 -- after a campaign reset or a bucket change); every 30 s, a PEER rise of a
--- faction owner whose key is not in the Journal is listed once, Journal only.
+-- faction owner whose key is not in the Journal is listed once, with at most
+-- one banner per sweep so a burst never pushes live alerts out (UW-0023).
 -- Runs from the driver, never from a message handler (R4); never capture state.
 local MISSED_INTERVAL = 30
 
@@ -1147,7 +1282,7 @@ function HUD:SweepMissed(now, force)
   end
   local rows, history = base.rows, WF.AlertHistory
   if not rows or not history then return 0 end
-  local added = 0
+  local added, last, lastSide = 0, nil, nil
   for id, entry in pairs(Capture.owners) do
     local was = rows[id]
     local generation = type(entry) == "table" and entry.generation
@@ -1160,9 +1295,14 @@ function HUD:SweepMissed(now, force)
         local verb = before == "N" and " captured the neutral place " or " captured "
         local text = "The " .. FactionName(entry.owner) .. verb .. AreaName(area) .. " (" .. tostring(area.map) .. ")."
         history:Add("captures", text, entry.owner, "Missed capture", key, nil, true)
-        added = added + 1
+        added, last, lastSide = added + 1, text, entry.owner
       end
     end
+  end
+  if added > 0 and WF.Alerts then
+    local many = added > 1
+    WF.Alerts:Push("captures", many and (added .. " captures missed. See the Journal.") or last,
+      { kind = "missed", title = "Missed capture", side = not many and lastSide or nil, chat = false, history = false })
   end
   return added
 end

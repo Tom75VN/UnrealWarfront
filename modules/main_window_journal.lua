@@ -15,6 +15,19 @@ local function Tooltip(row)
   GameTooltip:Show()
 end
 
+-- One filter of the Alerts menu. Desktop: a row of the Guide's Contents menu.
+-- Mobile keeps its tab button.
+local function NewFilter(parent, height, click)
+  if Window.host then return K.NewButton(parent, "tab", 116, height, "", click) end
+  local row = K.GetGlobal("CreateFrame")("Button", nil, parent)
+  row:SetWidth(116)
+  row:SetHeight(height)
+  K.NavRow(row, height, true)
+  row.text = K.NewText(row, "GameFontHighlightSmall", 8, -3, 100)
+  row:SetScript("OnClick", click)
+  return row
+end
+
 function Journal:Build()
   self.filters = {}
   local skin = K.Skin()
@@ -23,7 +36,7 @@ function Journal:Build()
   local step = Window.host and 40 or 22
   for index, category in ipairs(History.categories) do
     local key = category[1]
-    local button = K.NewButton(filters, "tab", 116, step - 3, "", function()
+    local button = NewFilter(filters, Window.host and step - 3 or step - 1, function()
       self.category, self.revision, self.list.offset = key, nil, 0
       self:Update()
     end)
@@ -77,7 +90,14 @@ function Journal:Update()
   local skin = K.Skin()
   for index, button in ipairs(self.filters) do
     local category = History.categories[index]
-    skin:SetButton(button, category[2], true, self.category == category[1])
+    local chosen = self.category == category[1]
+    if Window.host then
+      skin:SetButton(button, category[2], true, chosen)
+    else
+      K.Show(button.mark, chosen)
+      K.SetText(button.text, category[2])
+      skin:Color(button.text, chosen and "GOLD" or "WHITE")
+    end
   end
   K.SetText(self.empty, "No events to display.")
   local empty = #self.items == 0

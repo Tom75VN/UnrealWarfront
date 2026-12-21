@@ -116,6 +116,12 @@ Map.POI_ICON_HALF_COLUMNS = {
   ALLIANCE = 3,
 }
 
+-- First and end pixel column of the picture inside its cell, per atlas row,
+-- so a sideways fill starts and ends on the picture itself.
+Map.POI_ICON_ART_X = {
+  [0] = { 6, 67 }, [1] = { 7, 65 }, [2] = { 8, 63 }, [3] = { 1, 71 }, [4] = { 1, 70 }, [6] = { 1, 70 },
+}
+
 -- Texture path, coordinates (left, right, top, bottom) and pixel size of a
 -- POI picture; level is a held Settlement's level. nil for an unknown type.
 function Map.GetIcon(poiType, colorKey, column, level)
@@ -131,6 +137,24 @@ function Map.GetIcon(poiType, colorKey, column, level)
   local cell = POI_ICON_CELL / POI_ICON_ATLAS_SIZE
   local left, top = column * cell, row * cell
   return POI_ICON_ATLAS, left, left + cell, top, top + cell, POI_ICON_CELL, POI_ICON_CELL
+end
+
+-- The left (or right) `fraction` of a POI picture: path and coordinates like
+-- GetIcon, then the share of the picture's width they cover. nil for a type
+-- without it.
+function Map.GetIconFill(poiType, column, level, fraction, fromRight)
+  local path, left, right, top, bottom = Map.GetIcon(poiType, nil, column, level)
+  if not path then return nil end
+  local art = Map.POI_ICON_ART_X[math.floor(top * POI_ICON_ATLAS_SIZE / POI_ICON_CELL + 0.5)]
+  if not art then return nil end
+  local margin = fromRight and POI_ICON_CELL - art[2] or art[1]
+  local share = (margin + (art[2] - art[1]) * fraction) / POI_ICON_CELL
+  if fromRight then
+    left = right - (right - left) * share
+  else
+    right = left + (right - left) * share
+  end
+  return path, left, right, top, bottom, share
 end
 
 -- Width and height of a picture of w x h pixels drawn in a square of `size`.
@@ -923,10 +947,60 @@ local function LabelFrame(entry)
   return frame
 end
 
--- The map's zoom scales textures, never text: the bar is divided back so it
--- keeps the size of the text above it.
+-- The map's zoom scales text as much as textures, so the stock number takes a
+-- smaller named Font (SetFont on a label that inherits a font does not resize
+-- here). On screen it grows as zoom ^ power, at most `max` times, far less than
+-- the icons; `smallest` is the lowest font size asked of the client.
+Map.STOCK_ZOOM = { size = 10, power = 0.25, max = 1.5, smallest = 2 }
+Map.stockFonts = {}
+
+function Map.StockFontSize()
+  local zoom, config = Map.view.zoom, Map.STOCK_ZOOM
+  if zoom <= 1 then return config.size end
+  local size = config.size * math.min(config.max, zoom ^ config.power) / zoom
+  return mathMax(config.smallest, mathFloor(size + 0.5))
+end
+
+function Map.StockFont(label, size)
+  if size >= Map.STOCK_ZOOM.size then return nil end
+  if Map.stockFonts[size] then return Map.stockFonts[size] end
+  local create = GetGlobal("CreateFont")
+  if type(create) ~= "function" then return nil end
+  local ok, font = pcall(function()
+    local path = label:GetFont()
+    if type(path) ~= "string" or not string.find(string.lower(path), "^fonts[\\/]") then
+      path = "Fonts\\FRIZQT__.TTF"
+    end
+    local made = create("WarfrontMapStockFont" .. size)
+    if not made then return nil end
+    made:SetFont(path, size)
+    -- A new Font has no visible color of its own.
+    made:SetTextColor(1, 1, 1)
+    made:SetShadowColor(0, 0, 0, 1)
+    made:SetShadowOffset(size / Map.STOCK_ZOOM.size, -size / Map.STOCK_ZOOM.size)
+    return made
+  end)
+  if not ok or not font then return nil end
+  Map.stockFonts[size] = font
+  return font
+end
+
+local function SizeStockLabel(entry)
+  local label, zoom = entry.stockLabel, Map.view.zoom
+  if label.WarfrontZoom == zoom then return end
+  local ok = pcall(function()
+    label.WarfrontFont = label.WarfrontFont or label:GetFontObject()
+    local font = Map.StockFont(label, Map.StockFontSize()) or label.WarfrontFont
+    if font then label:SetFontObject(font) end
+    label:ClearAllPoints()
+    label:SetPoint("TOP", entry.icon, "BOTTOM", 0, 3 * Map.iconZoom)
+  end)
+  if ok then label.WarfrontZoom = zoom end
+end
+
+-- The bar keeps the proportions of the number above it.
 local function PlaceStockBar(entry, share)
-  local scale = 1 / Map.view.zoom
+  local scale = Map.StockFontSize() / Map.STOCK_ZOOM.size
   local width, height = STOCK_BAR_WIDTH * scale, STOCK_BAR_HEIGHT * scale
   if not entry.stockBarBack then
     local layer = LabelFrame(entry)
@@ -1041,6 +1115,7 @@ local function PlaceStockLabel(entry, area)
   end
   local label = entry.stockLabel
   RaiseLabelFrame(entry)
+  SizeStockLabel(entry)
   pcall(function()
     if label.WarfrontText ~= text then
       label:SetText(text)

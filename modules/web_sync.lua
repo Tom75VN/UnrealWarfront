@@ -488,8 +488,15 @@ function WebSync.Digest(text)
   return string.format("%d:%d:%d", #text, a, b)
 end
 
--- The bucket as sent: the witness journal keeps only its newest `keep` entries.
-local function Trimmed(bucket, keep)
+-- Display caches filled by other players: the page never reads them, and they
+-- would push the link past its length.
+local UNSENT = { scoreRows = true, confirms = true }
+
+-- The bucket as sent: without UNSENT, and the witness journal keeps only its
+-- newest `keep` entries.
+local function Trimmed(source, keep)
+  local bucket = {}
+  for key, value in pairs(source) do if not UNSENT[key] then bucket[key] = value end end
   local witness = bucket.witness
   if type(witness) ~= "table" or type(witness.entries) ~= "table" then return bucket end
   local entries = witness.entries

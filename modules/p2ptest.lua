@@ -55,7 +55,8 @@ local CHANNEL_ID_BY_TYPE = { HELLO = "HI", DATA = "D" }
 -- (modules/far_players.lua, decision 0148), channel only.
 local CHANNEL_TYPE_BY_ID = { HI = "HELLO", D = "DATA", V = "VERSION", B = "BEACON", R = "RELAY", NP = "NETWORK",
   F = "FORWARD", BD = "BOARD", BQ = "BOARD", BP = "BOARD", AM = "ALLIES", LJ = "LAYER", LN = "LAYER",
-  GF = "GROUPS", SR = "SCORES", RQ = "REALMS", RA = "REALMS", PW = "PLAYERS", PF = "PLAYER_FACTION" }
+  GF = "GROUPS", SR = "SCORES", RQ = "REALMS", RA = "REALMS", PW = "PLAYERS", PF = "PLAYER_FACTION",
+  CF = "CONFIRMS", SG = "SCORES" }
 local CAPTURE_IDS = {
   P = true, S = true, Q = true, K = true, H = true, HQ = true, OD = true, OL = true, X = true,
   G = true, GD = true, GQ = true, SC = true, SQ = true, SL = true, AC = true, AQ = true, AL = true, AR = true,

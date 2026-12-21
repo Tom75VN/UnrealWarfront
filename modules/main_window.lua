@@ -124,7 +124,7 @@ local function FactionName(code)
 end
 
 local function FactionText(code)
-  return Paint(code, FactionName(code))
+  return Paint(code, WF.L(FactionName(code)))
 end
 
 local function Duration(seconds)

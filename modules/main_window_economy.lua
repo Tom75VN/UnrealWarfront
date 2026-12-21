@@ -152,10 +152,10 @@ function Resources:Update(now)
     SetText(self.gatherName, AreaName(hud.area) .. " " .. AreaZone(hud.area))
     SetText(self.gatherStock, "Stock: " .. hud.resource.level .. " / " .. hud.resource.capacity)
     if hud.status == "IN" then
-      SetText(self.gatherState, Paint("GOOD", "Gathering " .. stock.GATHER_AMOUNT .. " " .. hud.resource.resource
-        .. " every " .. stock.GATHER_TICK .. "s" .. (hud.plunder and " (+30% enemy land)" or "")))
+      SetText(self.gatherState, Paint("GOOD", WF.L("Gathering %s %s every %s s", stock.GATHER_AMOUNT,
+        WF.L(hud.resource.resource), stock.GATHER_TICK) .. (hud.plunder and WF.L(" (+30% enemy land)") or "")))
     else
-      SetText(self.gatherState, Paint("BAD", "Not gathering: " .. tostring(hud.reason or "checking")))
+      SetText(self.gatherState, Paint("BAD", "Not gathering: " .. tostring(hud.reason or WF.L("checking"))))
     end
     SetText(self.gatherHint, Paint("DIM", hud.resource.status))
   else

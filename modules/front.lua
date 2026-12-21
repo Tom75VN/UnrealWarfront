@@ -572,6 +572,7 @@ function Front:Lines(now)
   local campaign = WF.Campaign
   local left = campaign and type(campaign.LeftText) == "function" and campaign:LeftText()
   local name = self.campaignName
+  if left and WF.L then left = WF.L(left) end
   if name and left then lines[1] = name .. ": " .. left
   elseif left or name then lines[1] = left or name end
   if not self:HasRoutes() then return lines end
@@ -594,7 +595,7 @@ function Front:Lines(now)
           .. (forward and Label(forward) or (route.capital or "the capital"))
       end
     end
-    lines[#lines + 1] = (route.name or route.id) .. ": " .. text
+    lines[#lines + 1] = (route.name or route.id) .. ": " .. (WF.L and WF.L(text) or text)
   end
   return lines
 end

@@ -941,7 +941,7 @@ local function OrderRow(row, kind, order, now, faction)
     if kind == "scout" then
       SetText(row.text, WF.Army:Name("SCOUT", faction) .. Paint("DIM", "  to  ") .. WF.Scout:Label(order.target))
     else
-      SetText(row.text, "Army" .. Paint("DIM", "  to  ") .. WF.Attack:Label(order.target) .. Paint("DIM", "  ("
+      SetText(row.text, WF.L("Army") .. Paint("DIM", "  to  ") .. WF.Attack:Label(order.target) .. Paint("DIM", "  ("
         .. WF.Attack.Composition(order, faction) .. ")"))
     end
     Skin():SetBar(row.bar, Progress(order, now), kind == "scout" and "green" or (faction == "H" and "red" or "blue"))

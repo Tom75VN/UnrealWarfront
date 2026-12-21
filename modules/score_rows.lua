@@ -17,6 +17,11 @@ local WF = Warfront
 --   * Saved: Ruleset:Module("scoreRows") = { schema, campaign, rows =
 --     { [identity] = { b = body, t = epoch heard } } }, read back like remote
 --     input. Display cache only; losing it loses no player data.
+--
+-- Guild rows (decision UW-0022, line SG): the counters a player earned in their
+-- current guild, "<guild name in hex>;<row body>", held per sender and guild
+-- under the same order, so the Guilds boards need no companion either. Saved in
+-- the same module: guildCampaign, guilds = { [identity\nguild] = { b, t } }.
 
 local SR = { revision = 0, sent = 0, received = 0, rejected = 0, linkSent = {} }
 WF.ScoreRows = SR
@@ -24,6 +29,7 @@ WF.ScoreRows = SR
 local K = {
   REFRESH = 900, CHANGE_GAP = 60, FIRST_MIN = 30, FIRST_MAX = 90, MAX_ROWS = 300,
   MAX_VALUE = 999999999, TICK = 5, SCHEMA = 1,
+  GUILD_NAME = 64, GUILDS_PER_SENDER = 3,
 }
 SR.K = K
 
@@ -39,6 +45,7 @@ local FACTION_CODE = { Alliance = "A", Horde = "H" }
 
 local nextTickAt, firstSendAt = 0, nil
 local held, heldKey = nil, nil -- parsed rows of the stored campaign, and its saved table
+local heldGuilds, guildsKey = nil, nil -- the same for the guild rows
 
 local function Now()
   return WF.Now and WF.Now() or (GetTime and GetTime()) or 0
@@ -113,6 +120,37 @@ function SR.Parse(body)
   return row
 end
 
+-- The guild's saved key, the war record's own number for its name, or nil.
+local function GuildKey(name)
+  local war = WF.WarRecord
+  if not war or not war.GuildId then return nil end
+  return string.format("%.0f", war.GuildId(name))
+end
+
+-- A guild name safe to show: bounded, no control character nor escape.
+local function GuildName(name)
+  return type(name) == "string" and name ~= "" and #name <= K.GUILD_NAME and not string.find(name, "[%c|]")
+end
+
+-- "<guild name in hex>;<row body>", or nil.
+function SR.GuildBody(name, stats, faction)
+  local body = GuildName(name) and SR.Body(stats, faction)
+  if not body then return nil end
+  local hex = string.gsub(name, ".", function(c) return string.format("%02X", string.byte(c)) end)
+  return hex .. ";" .. body
+end
+
+function SR.ParseGuild(body)
+  if type(body) ~= "string" or #body > 340 then return nil end
+  local hex, rest = string.match(body, "^([0-9A-F]+);(.+)$")
+  if not hex or math.fmod(#hex, 2) ~= 0 then return nil end
+  local name = string.gsub(hex, "%x%x", function(h) return string.char(tonumber(h, 16)) end)
+  local row = GuildName(name) and SR.Parse(rest)
+  if not row then return nil end
+  row.name, row.body, row.class, row.race = name, body, nil, nil
+  return row
+end
+
 -- Store ------------------------------------------------------------------------------
 
 local function Root()
@@ -126,6 +164,9 @@ local function Root()
   -- A new campaign starts empty: the rows of the last one are dropped.
   if root.campaign ~= key or type(root.rows) ~= "table" then
     root.campaign, root.rows = key, {}
+  end
+  if root.guildCampaign ~= key or type(root.guilds) ~= "table" then
+    root.guildCampaign, root.guilds = key, {}
   end
   return root
 end
@@ -163,6 +204,48 @@ local function Evict(rows, root)
   end
 end
 
+local function HeldGuilds()
+  local root = Root()
+  if not root then return nil end
+  if heldGuilds and guildsKey == root.guilds then return heldGuilds, root end
+  heldGuilds, guildsKey = {}, root.guilds
+  local me = Me()
+  for id, saved in pairs(root.guilds) do
+    local identity, key = string.match(type(id) == "string" and id or "", "^([^\n]+)\n(%d+)$")
+    local row = identity and identity ~= me and type(saved) == "table" and SR.ParseGuild(saved.b)
+    if row and GuildKey(row.name) == key then
+      row.char, row.guild, row.seen = identity, key, type(saved.t) == "number" and saved.t or 0
+      heldGuilds[id] = row
+    else
+      root.guilds[id] = nil
+    end
+  end
+  SR.revision = SR.revision + 1
+  return heldGuilds, root
+end
+
+-- Room for one more guild row: past GUILDS_PER_SENDER the sender's own oldest
+-- leaves, past MAX_ROWS the oldest of all.
+local function EvictGuild(rows, root, identity)
+  local count, mine, oldest, oldestMine = 0, 0, nil, nil
+  local function Older(id, than)
+    return not than or rows[id].seen < rows[than].seen or (rows[id].seen == rows[than].seen and id < than)
+  end
+  for id, row in pairs(rows) do
+    count = count + 1
+    if Older(id, oldest) then oldest = id end
+    if row.char == identity then
+      mine = mine + 1
+      if Older(id, oldestMine) then oldestMine = id end
+    end
+  end
+  local drop = (mine >= K.GUILDS_PER_SENDER and oldestMine) or (count >= K.MAX_ROWS and oldest)
+  if drop then
+    rows[drop] = nil
+    root.guilds[drop] = nil
+  end
+end
+
 -- Receive ------------------------------------------------------------------------------
 
 -- One row from its own player (identity = the event sender). True when taken
@@ -192,6 +275,42 @@ function SR:OnLine(body, identity)
   return true
 end
 
+-- One guild row from a member (identity = the event sender). True when taken
+-- or already held.
+function SR:OnGuildLine(body, identity)
+  self.received = self.received + 1
+  local row = type(identity) == "string" and identity ~= "" and identity ~= Me() and SR.ParseGuild(body)
+  local key = row and GuildKey(row.name)
+  local rows, root
+  if key then rows, root = HeldGuilds() end
+  if not rows then
+    self.rejected = self.rejected + 1
+    return false
+  end
+  local id = identity .. "\n" .. key
+  local old = rows[id]
+  if old and (row.total < old.total or (row.total == old.total and row.body <= old.body)) then
+    if row.body == old.body then
+      old.seen = Wall()
+      root.guilds[id] = { b = old.body, t = old.seen }
+    end
+    return true
+  end
+  if not old then EvictGuild(rows, root, identity) end
+  row.char, row.guild, row.seen = identity, key, Wall()
+  rows[id] = row
+  root.guilds[id] = { b = row.body, t = row.seen }
+  self.revision = self.revision + 1
+  return true
+end
+
+-- Guild rows of the running campaign, one per member and guild, never our own.
+function SR:GuildRows()
+  local out = {}
+  for _, row in pairs(HeldGuilds() or {}) do out[#out + 1] = row end
+  return out
+end
+
 -- Rows for the Players boards of the running campaign: { row... } with char,
 -- faction, class, race and the counters, never our own.
 function SR:Rows()
@@ -216,6 +335,30 @@ local function OwnBody()
   local scoreboard = WF.Scoreboard
   if not record or type(char) ~= "table" or not scoreboard then return nil end
   return SR.Body(scoreboard.StatsFromRecord(record), char.faction, char.class, char.race)
+end
+
+-- Our counters in the guild we are in now, or nil.
+local function OwnGuildBody()
+  local war = WF.WarRecord
+  local key = war and war.GuildKey and war:GuildKey()
+  if not key then return nil end
+  local record = war:Current()
+  local bucket = record and type(record.guilds) == "table" and record.guilds[key]
+  local scoreboard = WF.Scoreboard
+  if type(bucket) ~= "table" or not scoreboard then return nil end
+  return SR.GuildBody(bucket.name, scoreboard.StatsFromRecord(bucket), bucket.faction)
+end
+
+-- The guild row, at the player row's own pace.
+local function SendGuild(transport, now)
+  if type(transport.SendGuildRow) ~= "function" then return end
+  local body = OwnGuildBody()
+  if not body then return end
+  local changed = body ~= SR.lastGuild
+  if (changed and now - (SR.guildSent or -K.CHANGE_GAP) >= K.CHANGE_GAP) or now >= (SR.nextGuild or 0) then
+    if transport:SendGuildRow(body) then SR.sent = SR.sent + 1 end
+    SR.lastGuild, SR.guildSent, SR.nextGuild = body, now, now + K.REFRESH
+  end
 end
 
 local function SendLinks(transport, body, now)
@@ -254,6 +397,7 @@ function SR:Tick(now)
     self.lastBody, self.lastSent, self.nextSend, self.guildBody = body, now, now + K.REFRESH, body
   end
   if self.guildBody and transport:SendScoreRowGuild(self.guildBody) then self.guildBody = nil end
+  SendGuild(transport, now)
   if self.lastBody then SendLinks(transport, self.lastBody, now) end
 end
 

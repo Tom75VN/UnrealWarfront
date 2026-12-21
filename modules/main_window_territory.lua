@@ -65,6 +65,8 @@ local FRONT = {
   -- Cuts right-aligned (user, 2026-11-16): Capture's value ends STAT_RIGHT
   -- before the frame's right edge, Travel ends STAT_GAP before Capture's icon.
   STAT_RIGHT = 12, STAT_GAP = 18, STAT_ICON = 18, CUT_COLOR = { 0.35, 0.78, 1.00 },
+  -- Each cut shows both factions, the player's first (user, 2026-12-20).
+  OTHER_GAP = 4, CUT_COLORS = { H = { 0.90, 0.25, 0.20 }, A = { 0.25, 0.55, 1.00 } },
   CAMP_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Front\\WarCampSegment",
   CAMP_COLORS = {
     A = { 0.10, 0.42, 1.00 }, H = { 0.90, 0.12, 0.08 }, N = { 0.48, 0.48, 0.48 },
@@ -291,8 +293,10 @@ end
 -- out right to left from the value's right end at (relative, point, x, y), so
 -- both cuts sit against the frame's right edge (user, 2026-11-16).
 function FRONT.Stat(panel, icon, name, relative, point, x, y)
+  local other = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT", nil, true)
+  other:SetPoint("RIGHT", relative, point, x, y)
   local value = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT", nil, true)
-  value:SetPoint("RIGHT", relative, point, x, y)
+  value:SetPoint("RIGHT", other, "LEFT", -FRONT.OTHER_GAP, 0)
   local color = FRONT.CUT_COLOR
   value:SetTextColor(color[1], color[2], color[3])
   local label = Skin():Text(panel, "GameFontHighlightSmall", "RIGHT", nil, true)
@@ -300,13 +304,14 @@ function FRONT.Stat(panel, icon, name, relative, point, x, y)
   label:SetText(WF.L(name))
   local texture = Skin():Icon(panel, icon, FRONT.STAT_ICON, FRONT.STAT_ICON)
   texture:SetPoint("RIGHT", label, "LEFT", -3, 0.5)
-  value.icon, value.label = texture, label
+  value.icon, value.label, value.other = texture, label, other
   return value
 end
 
 -- A cut's width from its icon's left edge to its value's right end.
 function FRONT.BlockWidth(value)
   return FRONT.STAT_ICON + 3 + WF.Text.WidthOf(value.label) + 5 + WF.Text.WidthOf(value)
+    + FRONT.OTHER_GAP + WF.Text.WidthOf(value.other)
 end
 
 -- Hovering a cut explains it (user, 2026-11-16).
@@ -314,20 +319,20 @@ function FRONT.StatTooltip(frame)
   local network = WF.FrontNetwork
   local name = network and network.CONTINENT_NAMES[frame.continent or ""]
   if not name then return end
-  local mine = MyFaction()
-  local percent = 0
-  if mine then
-    local _, _, travel, capture = network:Get(frame.continent, mine)
-    percent = frame.kind == "travel" and travel or capture
-  end
-  local cut = mine and (" " .. FRONT.Cut(mine, percent)) or ""
   GameTooltip:SetOwner(frame, "ANCHOR_CURSOR", 10, 10)
+  GameTooltip:AddLine(WF.L(frame.kind == "travel" and "Travel" or "Capture"), 1, 1, 1)
+  local faction = MyFaction()
+  for index = 1, faction and 2 or 0 do
+    local _, _, travel, capture = network:Get(frame.continent, faction)
+    local color = FRONT.CUT_COLORS[faction]
+    GameTooltip:AddDoubleLine(FactionName(faction), FRONT.Cut(faction, frame.kind == "travel" and travel or capture),
+      color[1], color[2], color[3], color[1], color[2], color[3])
+    faction = Kit.OtherFaction(faction)
+  end
   if frame.kind == "travel" then
-    GameTooltip:AddLine("Travel" .. cut, 1, 1, 1)
-    GameTooltip:AddLine("Movement time of your scouts and armies heading to " .. name .. ".", 0.8, 0.8, 0.8, 1)
+    GameTooltip:AddLine("Movement speed bonus for your scouts and armies heading to " .. name .. ".", 0.8, 0.8, 0.8, 1)
   else
-    GameTooltip:AddLine("Capture" .. cut, 1, 1, 1)
-    GameTooltip:AddLine("Capture time of Outposts and Settlements in " .. name
+    GameTooltip:AddLine("Capture speed bonus at Outposts and Settlements in " .. name
       .. " while your side outnumbers the enemy there.", 0.8, 0.8, 0.8, 1)
   end
   Window.LocalizeTooltip(GameTooltip)
@@ -600,8 +605,20 @@ end
 -- A cut as shown on the strip: "-21%", "0%", or "-" while the faction is unknown.
 function FRONT.Cut(mine, percent)
   if not mine then return "-" end
-  if percent > 0 then return "-" .. percent .. "%" end
+  if percent > 0 then return "+" .. percent .. "%" end
   return "0%"
+end
+
+-- One cut: the player's value, then the other faction's, each in its colour.
+function FRONT.SetCut(value, mine, percent, foe, foePercent)
+  SetText(value, FRONT.Cut(mine, percent))
+  SetText(value.other, foe and ("/ " .. FRONT.Cut(foe, foePercent)) or "")
+  if value.faction == mine then return end
+  value.faction = mine
+  local color = FRONT.CUT_COLORS[mine or ""] or FRONT.CUT_COLOR
+  value:SetTextColor(color[1], color[2], color[3])
+  color = FRONT.CUT_COLORS[foe or ""] or FRONT.CUT_COLOR
+  value.other:SetTextColor(color[1], color[2], color[3])
 end
 
 -- Sets one strip's texts and returns the widest camp segment its room fits,
@@ -611,12 +628,14 @@ function Territory:UpdateNetworkText(network, view, continent, mine)
   local total = #camps
   view.camps = camps
   local held, travel, capture = 0, 0, 0
+  local foe, foeTravel, foeCapture = mine and Kit.OtherFaction(mine), 0, 0
   if mine then
     local _
     _, held, travel, capture = network:Get(continent, mine)
+    _, _, foeTravel, foeCapture = network:Get(continent, foe)
   end
-  SetText(view.travel, FRONT.Cut(mine, travel))
-  SetText(view.capture, FRONT.Cut(mine, capture))
+  FRONT.SetCut(view.travel, mine, travel, foe, foeTravel)
+  FRONT.SetCut(view.capture, mine, capture, foe, foeCapture)
   if total == 0 then
     SetText(view.text, "")
     SetText(view.empty, "No War Camps")
@@ -637,8 +656,9 @@ function Territory:UpdateNetworkText(network, view, continent, mine)
 end
 
 -- Lays out one strip's segments at `width` (shared by both continents so
--- their camps match, user 2026-11-21) and tints them by owner.
-function Territory:UpdateNetworkBar(network, view, width, mine)
+-- their camps match, user 2026-11-21) and tints them by owner, both factions
+-- as on the world map (user, 2026-12-20); the count and cuts stay the player's.
+function Territory:UpdateNetworkBar(network, view, width)
   local camps = view.camps
   local total = #camps
   local segments = view.segments
@@ -661,8 +681,7 @@ function Territory:UpdateNetworkBar(network, view, width, mine)
   for index = 1, #segments do
     local segment = segments[index]
     if index <= total then
-      local owner = network:Owner(camps[index])
-      local colorKey = mine and owner == mine and owner or "N"
+      local colorKey = network:Owner(camps[index]) or "N"
       if segment.colorKey ~= colorKey then
         local color = FRONT.CAMP_COLORS[colorKey]
         segment.colorKey = colorKey
@@ -688,7 +707,7 @@ function Territory:UpdateNetwork()
   if not width then return end
   for index = 1, #network.CONTINENTS do
     local view = self.networks[network.CONTINENTS[index]]
-    if #view.camps > 0 then self:UpdateNetworkBar(network, view, width, mine) end
+    if #view.camps > 0 then self:UpdateNetworkBar(network, view, width) end
   end
 end
 

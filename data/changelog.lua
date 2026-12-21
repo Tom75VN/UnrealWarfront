@@ -6,6 +6,34 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.3.0", date = "2026-12-21", sections = {
+    { "Added", {
+      "Settings: a new Notifications tab lets you pick which events show an alert (all on by default).",
+      "Notifications: the enemy taking a neutral place now shows one, and so do captures you missed.",
+      "Notifications: drag one to move it, with the mouse or a finger; it stays where you leave it.",
+      "HUD button: with unrealUI installed, move, resize or reset it in unrealUI's Edit Mode.",
+    } },
+    { "Changed", {
+      "Gathering at a Gold Mine, Farm or Forest now takes 6 seconds instead of 10.",
+      "Capture panel: the place's icon fills with the capturing faction's color as the capture advances.",
+      "Territory tab: the Front Network now also shows the other faction's War Camps and its Travel and Capture bonuses.",
+      "Front Network: its Travel and Capture bonuses now show with a + instead of a -, so they read as a gain.",
+      "Settings: All alerts is now Show notifications (on by default), in the Notifications tab. Your settings are kept.",
+      "Scoreboard: a capture seen by 3 other players of either faction now counts as Confirmed, no Companion needed.",
+      "Scoreboard: the Guilds tab now updates live from other players, Confirmed points included.",
+      "Chat: the login line now reads Unreal Warfront and says that /wf opens it.",
+    } },
+    { "Changed: Desktop", {
+      "Settings: with unrealUI, the Notifications options now sit in two columns.",
+      "Journal: the Alerts menu now looks like the Guide's menu.",
+    } },
+    { "Fixed", {
+      "Notifications and some window texts were partly left in English in other languages, such as Chinese.",
+      "Scoreboard: a player with Confirmed points could show 0 Points, Conquests and Defenses.",
+      "Map: zooming with unrealUI or unrealMap, resource numbers and bars grew huge; they now stay small.",
+      "Sync: the web page could stop opening after you had seen many players on the Scoreboard.",
+    } },
+  } },
   { version = "0.2.2", date = "2026-12-20", sections = {
     { "Added", {
       "Sync: the paste window has a Download the Companion button for automatic sync on Windows or Android.",

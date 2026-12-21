@@ -242,9 +242,9 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
     local status
     if level == 3 then
       local rec = front:Window(route.id)
-      status = Paint("BAD", "Siege " .. front.Clock(rec and front:Remaining(rec, now) or 0))
+      status = Paint("BAD", WF.L("Siege %s", front.Clock(rec and front:Remaining(rec, now) or 0)))
     elseif level == 2 then
-      status = Paint("WARN", lost .. "/" .. links .. " Outposts lost")
+      status = Paint("WARN", WF.L("%s/%s Outposts lost", lost, links))
     else
       status = Paint("DIM", "Targeted")
     end
@@ -1150,8 +1150,7 @@ function Window:RefreshFrontDrawer(now)
     SetText(FrontDrawer.garrisonLabel, "Garrison")
     SetText(FrontDrawer.garrisonValue, used .. " / " .. capacity)
     SetText(FrontDrawer.garrisonDetail, (defendedArea and AreaName(defendedArea) or "")
-      .. Paint("DIM", "  -  Outposts " .. outpostUsed .. " / " .. outpostCapacity
-        .. " (" .. outposts .. " held)"))
+      .. Paint("DIM", WF.L("  -  Outposts %s / %s (%s held)", outpostUsed, outpostCapacity, outposts)))
   end
   -- Fit the drawer: objective panel, victory goal strip, then the Garrison rows when shown.
   local bodyHeight = SiegeTop() + FrontDrawer.siegeHeight + 8 + Gap("stripGap")

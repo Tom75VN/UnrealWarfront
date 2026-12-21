@@ -15,6 +15,13 @@ local DEFINITIONS = {
   soundEnabled = { default = true },
   captureAlerts = { default = true },
   alertCaptures = { default = true },
+  -- One per capture event (decision UW-0023). Never chosen: the value of the
+  -- former single "Capture alerts" option applies.
+  alertAttacks = { default = true, inherit = "alertCaptures" },
+  alertWins = { default = true, inherit = "alertCaptures" },
+  alertLosses = { default = true, inherit = "alertCaptures" },
+  alertEnemyTakes = { default = true, inherit = "alertCaptures" },
+  alertMissed = { default = true, inherit = "alertCaptures" },
   alertArmies = { default = true },
   alertBattles = { default = true },
   alertScouts = { default = true },
@@ -52,8 +59,14 @@ function Preferences:Get(key)
   local definition = DEFINITIONS[key]
   if not definition then return nil end
   local settings = Settings()
-  if not settings or settings[key] == nil then return definition.default end
+  if not settings or settings[key] == nil then return self:Default(definition) end
   return Normalize(definition, settings[key])
+end
+
+-- The value of a preference the player never chose.
+function Preferences:Default(definition)
+  if definition.inherit then return self:Get(definition.inherit) end
+  return definition.default
 end
 
 function Preferences:Set(key, value)
@@ -61,7 +74,7 @@ function Preferences:Set(key, value)
   local settings = Settings()
   if not definition or not settings then return false end
   local normalized = Normalize(definition, value)
-  if normalized == definition.default then settings[key] = nil else settings[key] = normalized end
+  if normalized == self:Default(definition) then settings[key] = nil else settings[key] = normalized end
   self:Apply(key)
   return true
 end

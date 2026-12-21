@@ -156,16 +156,40 @@ local ROWS = {
     set = function(value) SetPreference("soundEnabled", value) end,
   },
   {
-    section = "alerts", kind = "checkbox", variable = "Warfront_CaptureAlerts", label = "All alerts",
-    tooltip = "Show every Warfront alert banner and sound.",
+    section = "alerts", kind = "checkbox", variable = "Warfront_CaptureAlerts", label = "Show notifications",
+    tooltip = "Show Warfront notification banners and their sounds. Drag a banner to move it.",
     default = true, get = function() return Preference("captureAlerts", true) end,
     set = function(value) SetPreference("captureAlerts", value) end,
   },
   {
-    section = "alerts", kind = "checkbox", variable = "Warfront_AlertCaptures", label = "Capture alerts",
-    tooltip = "Show alerts when captures start, finish, or are lost.",
-    default = true, get = function() return Preference("alertCaptures", true) end,
-    set = function(value) SetPreference("alertCaptures", value) end,
+    section = "alerts", kind = "checkbox", variable = "Warfront_AlertAttacks", label = "Enemy attacks",
+    tooltip = "Show alerts when the enemy starts capturing a place.",
+    default = true, get = function() return Preference("alertAttacks", true) end,
+    set = function(value) SetPreference("alertAttacks", value) end,
+  },
+  {
+    section = "alerts", kind = "checkbox", variable = "Warfront_AlertWins", label = "Your captures",
+    tooltip = "Show alerts when your faction captures a place.",
+    default = true, get = function() return Preference("alertWins", true) end,
+    set = function(value) SetPreference("alertWins", value) end,
+  },
+  {
+    section = "alerts", kind = "checkbox", variable = "Warfront_AlertLosses", label = "Your losses",
+    tooltip = "Show alerts when your faction loses a place.",
+    default = true, get = function() return Preference("alertLosses", true) end,
+    set = function(value) SetPreference("alertLosses", value) end,
+  },
+  {
+    section = "alerts", kind = "checkbox", variable = "Warfront_AlertEnemyTakes", label = "Other enemy captures",
+    tooltip = "Show alerts when the enemy takes a place your faction did not hold.",
+    default = true, get = function() return Preference("alertEnemyTakes", true) end,
+    set = function(value) SetPreference("alertEnemyTakes", value) end,
+  },
+  {
+    section = "alerts", kind = "checkbox", variable = "Warfront_AlertMissed", label = "Missed captures",
+    tooltip = "Show alerts for captures you missed.",
+    default = true, get = function() return Preference("alertMissed", true) end,
+    set = function(value) SetPreference("alertMissed", value) end,
   },
   {
     section = "alerts", kind = "checkbox", variable = "Warfront_AlertArmies", label = "Army alerts",
@@ -270,7 +294,8 @@ Panel.ROWS = ROWS
 
 -- Page ------------------------------------------------------------------------
 
-local UI = { PAD = 12, ROW = 24, BOX = 22, VALUE = 44, STEP = 24, CYCLE = 130, BUTTON = 20 }
+local UI = { PAD = 12, ROW = 24, BOX = 22, VALUE = 44, STEP = 24, CYCLE = 130, BUTTON = 20,
+  TAB_WIDTH = 196, TAB_HEIGHT = 28 }
 
 local function ShowTip(control)
   local tooltip, row = K.GetGlobal("GameTooltip"), control.row
@@ -398,12 +423,12 @@ local function SectionRows(section, first)
   return rows
 end
 
--- A panel with its rows in two columns (one when it is narrow), the left one
--- filled first. Returns the height it takes and the panel.
-function Panel:AddSection(title, rows, y, panelWidth)
+-- A panel with its rows in two columns (one when it is narrow, unless `columns`
+-- says otherwise), the left one filled first. Returns its height and itself.
+function Panel:AddSection(title, rows, y, panelWidth, columns)
   local skin = K.Skin()
   panelWidth = panelWidth or K.CONTENT_WIDTH
-  local columns = panelWidth >= K.CONTENT_WIDTH and 2 or 1
+  columns = columns or (panelWidth >= K.CONTENT_WIDTH and 2 or 1)
   local lines = math.ceil(#rows / columns)
   local rowHeight = self.page.frame and self.page.frame.wfMobile and 48 or UI.ROW
   local height = skin.HEADER + 14 + lines * rowHeight
@@ -419,7 +444,7 @@ function Panel:AddSection(title, rows, y, panelWidth)
   return height, panel
 end
 
--- All alerts and their sound first, then each kind.
+-- Show notifications and alert sound first, then each kind.
 local function AlertRows()
   local rows = {}
   for _, row in ipairs(ROWS) do
@@ -700,14 +725,35 @@ function Page:Build()
     Panel.Mobile.BuildPage(self)
     return
   end
-  local y = Panel:AddSection("Settings", SectionRows("general", "dropdown"), 0) + K.GAP
-  y = y + Panel:AddSection("Map", SectionRows("map", "slider"), y) + K.GAP
-  y = y + Panel:AddSection("Alerts", AlertRows(), y) + K.GAP
+  local skin = K.Skin()
+  local tabs = {}
+  local function Pick(picked)
+    for _, tab in ipairs(tabs) do
+      skin:SetButton(tab, tab.caption, true, tab == picked)
+      for _, region in ipairs(tab.regions) do K.Show(region, tab == picked) end
+    end
+    Panel:Refresh()
+  end
+  for index, caption in ipairs({ "Settings", "Notifications" }) do
+    local tab = skin:Button(self.frame, "tab", UI.TAB_WIDTH, UI.TAB_HEIGHT, Pick)
+    K.Place(tab, self.frame, (index - 1) * (UI.TAB_WIDTH + K.GAP), 0)
+    tab.caption, tab.regions = caption, {}
+    tabs[index] = tab
+  end
+  local top = UI.TAB_HEIGHT + K.GAP
+  local height, general = Panel:AddSection("Settings", SectionRows("general", "dropdown"), top)
+  local y = top + height + K.GAP
+  local mapHeight, map = Panel:AddSection("Map", SectionRows("map", "slider"), y)
+  y = y + mapHeight + K.GAP
+  local _, alerts = Panel:AddSection("Notifications", AlertRows(), top)
   -- A new language reaches the texts already on screen after a reload.
-  Panel.reload = K.Skin():Button(self.frame, "red", 130, 24, function() K.GetGlobal("ReloadUI")() end)
-  K.Skin():SetButton(Panel.reload, "Reload interface", true)
+  Panel.reload = skin:Button(self.frame, "red", 130, 24, function() K.GetGlobal("ReloadUI")() end)
+  skin:SetButton(Panel.reload, "Reload interface", true)
   K.Place(Panel.reload, self.frame, 0, -y)
-  Panel:Refresh()
+  tabs[1].regions = { general, map }
+  tabs[2].regions = { alerts }
+  self.tabs = tabs
+  Pick(tabs[1])
 end
 
 function Page:Update()
@@ -718,8 +764,8 @@ Window:AddTab("settings", "Settings", Page, nil, true)
 
 -- unrealUI's Game Settings window ---------------------------------------------
 
--- The same rows as pages of a Warfront group there, one column wide. Absent or
--- refused, Warfront keeps the page above.
+-- The same rows as pages of a Warfront group there, in one column unless a page
+-- asks for more on desktop. Absent or refused, Warfront keeps the page above.
 local Host = {
   GROUP = "warfront",
   ICON = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon",
@@ -729,7 +775,7 @@ local Host = {
   PAGES = {
     { id = "warfront_general", title = "Settings", section = "general", first = "dropdown" },
     { id = "warfront_map", title = "Map", section = "map", first = "slider" },
-    { id = "warfront_alerts", title = "Alerts", section = "alerts" },
+    { id = "warfront_alerts", title = "Notifications", section = "alerts", columns = 2 },
   },
   registered = {},
   tries = 0,
@@ -753,7 +799,7 @@ local function BuildHostPage(spec)
     Panel.page, Panel.tag, Panel.controls = { frame = parent }, "host:", Panel.controls or {}
     Panel.language = Panel.language or Language()
     local rows = Panel.RowsFor(spec)
-    local y, panel = Panel:AddSection(spec.title, rows, 0, width)
+    local y, panel = Panel:AddSection(spec.title, rows, 0, width, DesktopShown() and spec.columns or nil)
     local widgets = { panel }
     if spec.section == "general" then
       -- A new language reaches the texts already on screen after a reload.

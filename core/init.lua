@@ -7,7 +7,7 @@ WF.name = "unrealWarfront"
 -- Same value as ## Version in the .toc (checked by tools/smoke.py). Every
 -- channel line carries it so older builds learn that they are outdated.
 -- Changed only by tools/release.py prepare, once per push (decision 0035).
-WF.version = "0.2.2"
+WF.version = "0.3.0"
 -- Compatibility level n of the channel line WF<n> (decision 0029): raised by any
 -- change that can make two builds disagree on the same messages, at the next
 -- tools/release.py prepare. Lines of another level are never applied.
@@ -193,10 +193,11 @@ function WF.RegisterEvent(eventName, callback)
   return true
 end
 
--- Login line: the name in the accent colour, the version in grey.
+-- Login line, in the style of the other Unreal addons.
 WF.RegisterEvent("PLAYER_LOGIN", function()
   if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
-    DEFAULT_CHAT_FRAME:AddMessage("|cfff5ae0aWarfront|r |cff999999" .. WF.version .. "|r")
+    DEFAULT_CHAT_FRAME:AddMessage("|cffffffffUnreal |cfff5ae0aWarfront|r |cffb3b3b3: "
+      .. WF.L("v%s loaded. /wf to open.", WF.version) .. "|r")
   end
 end)
 

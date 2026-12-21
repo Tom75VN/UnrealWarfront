@@ -1359,7 +1359,8 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
   end
   if chatType == "CHANNEL" then
     if not p2p.IsCaptureId(parsed.id) and not GROUP_LINES[parsed.id] and parsed.id ~= "GF" and parsed.id ~= "SR"
-        and parsed.id ~= "RQ" and parsed.id ~= "RA" and parsed.id ~= "PW" then
+        and parsed.id ~= "RQ" and parsed.id ~= "RA" and parsed.id ~= "PW" and parsed.id ~= "CF"
+        and parsed.id ~= "SG" then
       return Reject("channel kind")
     end
     self.channelRemote = self.channelRemote + 1
@@ -1443,6 +1444,40 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
     local okRows, result = pcall(rows.OnLine, rows, parsed.data, identity)
     if not okRows and WF.RecordError then WF.RecordError("score rows", result) end
     return okRows and result
+  end
+  -- A player's guild row (decision UW-0022): channel only, display only.
+  if parsed.id == "SG" then
+    if chatType ~= "CHANNEL" then return Reject("guild row kind") end
+    PurgeSeen(now)
+    if not MarkSeen(SeenKey(identity, parsed.session, parsed.sequence, parsed.id), now) then
+      self.duplicates = self.duplicates + 1
+      return false
+    end
+    if capture.AllowSender and not capture:AllowSender(identity, parsed.id, now) then return Reject("quota SG") end
+    local ticket = WF.Ticket
+    if ticket and type(ticket.Admit) == "function" and not ticket:Admit(identity, parsed.id, now, true) then return false end
+    local rows = WF.ScoreRows
+    if not rows or type(rows.OnGuildLine) ~= "function" then return Reject("guild rows") end
+    local okGuild, result = pcall(rows.OnGuildLine, rows, parsed.data, identity)
+    if not okGuild and WF.RecordError then WF.RecordError("guild rows", result) end
+    return okGuild and result
+  end
+  -- Captures a player saw (decision UW-0021): channel only, display only.
+  if parsed.id == "CF" then
+    if chatType ~= "CHANNEL" then return Reject("confirm kind") end
+    PurgeSeen(now)
+    if not MarkSeen(SeenKey(identity, parsed.session, parsed.sequence, parsed.id), now) then
+      self.duplicates = self.duplicates + 1
+      return false
+    end
+    if capture.AllowSender and not capture:AllowSender(identity, parsed.id, now) then return Reject("quota CF") end
+    local ticket = WF.Ticket
+    if ticket and type(ticket.Admit) == "function" and not ticket:Admit(identity, parsed.id, now, true) then return false end
+    local confirms = WF.Confirms
+    if not confirms then return Reject("confirms") end
+    local okConfirm, result = pcall(confirms.OnLine, confirms, parsed.data, identity)
+    if not okConfirm and WF.RecordError then WF.RecordError("confirms", result) end
+    return okConfirm and result
   end
   -- Board copies (decision 0110): group and guild only, outside the guild
   -- intake and its ceiling, never relayed, never passed to capture.
@@ -1810,6 +1845,38 @@ function Transport:SendScoreRow(body)
     return false
   end
   return SubmitChannel(line, "sr")
+end
+
+-- Our counters in our guild (decision UW-0022): one hidden-channel copy,
+-- replaceable. True when it was queued.
+function Transport:SendGuildRow(body)
+  if type(body) ~= "string" or not Usable() then return false end
+  local storage = WF.Storage
+  local session = MySession()
+  local sequence = storage and type(storage.NextSequence) == "function" and storage:NextSequence() or nil
+  if not session or not sequence then return false end
+  local line = Wire("SG", session, sequence, body)
+  if not line or #line > MAX_BYTES then
+    self.oversize = self.oversize + 1
+    return false
+  end
+  return SubmitChannel(line, "sg")
+end
+
+-- Captures we saw (decision UW-0021): one hidden-channel copy once the lane is
+-- confirmed, never replaced. True when it was queued.
+function Transport:SendConfirm(body)
+  if type(body) ~= "string" or not Usable() then return false end
+  local storage = WF.Storage
+  local session = MySession()
+  local sequence = storage and type(storage.NextSequence) == "function" and storage:NextSequence() or nil
+  if not session or not sequence then return false end
+  local line = Wire("CF", session, sequence, body)
+  if not line or #line > MAX_BYTES then
+    self.oversize = self.oversize + 1
+    return false
+  end
+  return SubmitChannel(line)
 end
 
 -- The ruleset question or its answer (decision 0147): one hidden-channel copy
