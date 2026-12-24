@@ -17,6 +17,8 @@ local MinimapAreas = {
   iconKeys = {},
   used = 0,
   iconsUsed = 0,
+  shownPatches = 0,
+  shownIcons = 0,
   elapsed = 0,
   sinceLayout = 0,
   indoorDirty = true,
@@ -148,7 +150,7 @@ local function Draw(self, left, top, right, bottom, u1, u2, color)
   self.used = self.used + 1
   local texture = Patch(self, self.used)
   texture:SetTexCoord(u1, u2, 0.25, 0.75)
-  local opacity = self:Opacity()
+  local opacity = self.opacity
   if texture.WarfrontColor ~= color or texture.WarfrontOpacity ~= opacity then
     texture:SetVertexColor(color[1], color[2], color[3], opacity)
     texture.WarfrontColor = color
@@ -273,17 +275,12 @@ local function Overlaps(bounds, view)
     and (bounds[2] - view.y) * view.height < radius
 end
 
+-- Only what the last drawings showed: a crowded zone leaves hundreds of hidden
+-- textures behind, and this runs up to 20 times a second while moving.
 function MinimapAreas:HideRest(fromPatch, fromIcon)
-  local index = fromPatch
-  while self.patches[index] do
-    Hide(self.patches[index])
-    index = index + 1
-  end
-  index = fromIcon
-  while self.icons[index] do
-    Hide(self.icons[index])
-    index = index + 1
-  end
+  for index = fromPatch, mathMax(self.shownPatches, self.used) do Hide(self.patches[index]) end
+  for index = fromIcon, mathMax(self.shownIcons, self.iconsUsed) do Hide(self.icons[index]) end
+  self.shownPatches, self.shownIcons = fromPatch - 1, fromIcon - 1
 end
 
 function MinimapAreas:Clear()
@@ -292,8 +289,11 @@ function MinimapAreas:Clear()
 end
 
 function MinimapAreas:Layout(view)
+  self.shownPatches = mathMax(self.shownPatches, self.used)
+  self.shownIcons = mathMax(self.shownIcons, self.iconsUsed)
   self.used, self.iconsUsed = 0, 0
   self.pending = false
+  self.opacity = self:Opacity() -- read once for every patch Draw places
   local mapKey, order = view.mapKey, Map.order
   local ownCapital = Map.OwnCapitalFaction()
   for index = 1, #order do

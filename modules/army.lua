@@ -17,12 +17,16 @@ WF.Army = Army
 local SCHEMA = 1
 local RESERVE_CAPACITY = 25
 local MAX_CHARACTERS = 50
+-- Recruitment Capacity (decision UW-0037): one point per Unit Size recruited,
+-- none for a scout; one point back every RECRUITMENT_PERIOD seconds.
+local RECRUITMENT_CAPACITY = 25
+local RECRUITMENT_PERIOD = 300
 local UNITS = {
   FOOTMAN = { names = { A = "Footman", H = "Grunt" }, gold = 75, wood = 25, food = 50, size = 1, atk = 60, def = 90, beats = "MORTAR" },
   RIFLEMAN = { names = { A = "Rifleman", H = "Headhunter" }, gold = 75, wood = 25, food = 50, size = 1, atk = 60, def = 90, beats = "FOOTMAN" },
   MORTAR = { names = { A = "Mortar Team", H = "Demolisher" }, gold = 150, wood = 60, food = 90, size = 2, atk = 120, def = 180, beats = "RIFLEMAN" },
   -- The scout never fights: no ATK, no DEF, no Assault Capacity.
-  SCOUT = { names = { A = "Knight", H = "Wolf Rider" }, gold = 250, wood = 100, food = 150, size = 1, scout = true },
+  SCOUT = { names = { A = "Knight", H = "Wolf Rider" }, gold = 125, wood = 50, food = 75, size = 1, scout = true },
 }
 local ORDER = { "FOOTMAN", "RIFLEMAN", "MORTAR", "SCOUT" }
 local ALIASES = {
@@ -31,12 +35,14 @@ local ALIASES = {
   mortar = "MORTAR", ["mortar team"] = "MORTAR", demolisher = "MORTAR",
   scout = "SCOUT", knight = "SCOUT", wolf = "SCOUT", ["wolf rider"] = "SCOUT",
 }
-local PLACE_NAMES = { OUTPOST = "Outpost", SETTLEMENT = "Settlement", CAPITAL = "Capital", WAR_CAMP = "War Camp" }
+local PLACE_NAMES = { OUTPOST = "Outpost", SETTLEMENT = "Stronghold", CAPITAL = "Capital", WAR_CAMP = "War Camp" }
 local FACTION_CODES = { HORDE = "H", ALLIANCE = "A" }
 
 Army.UNITS = UNITS
 Army.ORDER = ORDER
 Army.RESERVE_CAPACITY = RESERVE_CAPACITY
+Army.RECRUITMENT_CAPACITY = RECRUITMENT_CAPACITY
+Army.RECRUITMENT_PERIOD = RECRUITMENT_PERIOD
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -336,7 +342,7 @@ end
 
 -- An army or scout may leave from any allied military place.
 function Army:DeparturePlace()
-  return OwnedPlace(DEPARTURE_TYPES, "go inside your capital or a friendly Outpost or Settlement")
+  return OwnedPlace(DEPARTURE_TYPES, "go inside your capital or a friendly Outpost or Stronghold")
 end
 
 -- Recruitment is stricter than an attack or scout departure: units can only
@@ -344,13 +350,79 @@ end
 -- or in its own capital (decisions 0103, 0123), so a faction holding no
 -- Settlement still recruits.
 function Army:Place()
-  return OwnedPlace(RECRUITMENT_TYPES, "go inside your capital, or a Settlement or War Camp held by your faction")
+  return OwnedPlace(RECRUITMENT_TYPES, "go inside your capital, or a Stronghold or War Camp held by your faction")
 end
 
--- Largest count of a unit the resources and the free capacity allow.
+-- The saved Recruitment Capacity { points, at }, brought up to date: shared by
+-- every character of the account on this device (decision UW-0037), kept in the
+-- ruleset scope beside the reserves. at is when the last point came back. nil
+-- without storage, or for a newer schema. Never needs the character's identity:
+-- a campaign can change before it is known. Missing or wrong saved values give
+-- a full one.
+function Army:Gauge()
+  local storage = WF.Storage
+  if not storage or type(storage.GetDB) ~= "function" or storage.readOnly or type(storage:GetDB()) ~= "table" then return nil end
+  local bucket = WF.Ruleset and WF.Ruleset:Module("army")
+  if not bucket or (type(bucket.schema) == "number" and bucket.schema > SCHEMA) then return nil end
+  local now = math.floor(tonumber(WF.Epoch and WF.Epoch()) or 0)
+  local gauge = bucket.recruitment
+  if type(gauge) ~= "table" then
+    gauge = {}
+    bucket.recruitment = gauge
+  end
+  local points = math.floor(tonumber(gauge.points) or RECRUITMENT_CAPACITY)
+  local at = math.floor(tonumber(gauge.at) or now)
+  if points < 0 then points = 0 end
+  -- A clock set back starts the current point again and never takes one away.
+  if at > now then at = now end
+  local gained = math.floor((now - at) / RECRUITMENT_PERIOD)
+  points, at = points + gained, at + gained * RECRUITMENT_PERIOD
+  if points >= RECRUITMENT_CAPACITY then points, at = RECRUITMENT_CAPACITY, now end
+  gauge.points, gauge.at = points, at
+  return gauge, now
+end
+
+-- The points left and the seconds before there are `wanted` (all by default).
+function Army:Recruitment(wanted)
+  local gauge, now = self:Gauge()
+  if not gauge then return nil end
+  local missing = (wanted or RECRUITMENT_CAPACITY) - gauge.points
+  if missing <= 0 then return gauge.points, 0 end
+  return gauge.points, missing * RECRUITMENT_PERIOD - (now - gauge.at)
+end
+
+-- Recruitment Capacity `count` units of key use.
+function Army:RecruitmentCost(key, count)
+  local unit = UNITS[key]
+  return unit.scout and 0 or unit.size * count
+end
+
+local function Wait(seconds)
+  local minutes = math.ceil(seconds / 60)
+  if minutes < 60 then return minutes .. "m" end
+  return string.format("%dh %02dm", math.floor(minutes / 60), minutes % 60)
+end
+
+function Army:RecruitmentText()
+  local points, wait = self:Recruitment()
+  if not points then return "" end
+  return "Recruitment Capacity: " .. points .. "/" .. RECRUITMENT_CAPACITY
+    .. (wait > 0 and ", full in " .. Wait(wait) or "")
+end
+
+-- A new campaign starts with a full Recruitment Capacity (modules/campaign.lua).
+function Army:ResetCampaign()
+  local gauge, now = self:Gauge()
+  if gauge then gauge.points, gauge.at = RECRUITMENT_CAPACITY, now end
+end
+
+-- Largest count of a unit the resources, the free reserve and the Recruitment
+-- Capacity allow.
 function Army:MostAffordable(key, reserve, wallet)
   local unit = UNITS[key]
   local most = math.floor((RESERVE_CAPACITY - self:Used(reserve)) / unit.size)
+  local cost = self:RecruitmentCost(key, 1)
+  if cost > 0 then most = math.min(most, math.floor((self:Recruitment() or 0) / cost)) end
   for index = 1, #WF.Economy.RESOURCES do
     local resource = WF.Economy.RESOURCES[index]
     local can = math.floor(wallet[resource] / unit[resource])
@@ -378,6 +450,13 @@ function Army:Check(key, count)
   if used + size > RESERVE_CAPACITY then
     return nil, "reserve full: needs " .. size .. " Unit Size, " .. used .. "/" .. RESERVE_CAPACITY .. " used"
   end
+  local needed = self:RecruitmentCost(key, count)
+  local points, wait = self:Recruitment(needed)
+  if not points then return nil, "no saved data or identity yet" end
+  if points < needed then
+    return nil, "not enough Recruitment Capacity: needs " .. needed .. ", " .. points .. "/" .. RECRUITMENT_CAPACITY
+      .. " left, enough in " .. Wait(wait)
+  end
   for index = 1, #WF.Economy.RESOURCES do
     local resource = WF.Economy.RESOURCES[index]
     local cost = unit[resource] * count
@@ -400,6 +479,8 @@ function Army:Recruit(key, count, op)
     local resource = WF.Economy.RESOURCES[index]
     wallet[resource] = wallet[resource] - unit[resource] * count
   end
+  local gauge = self:Gauge()
+  gauge.points = gauge.points - self:RecruitmentCost(key, count)
   reserve[key] = reserve[key] + count
   reserve.op = reserve.op + 1
   if WF.Record then
@@ -447,6 +528,7 @@ function Army:PrintStatus()
   end
   Print("reserve " .. used .. "/" .. RESERVE_CAPACITY .. " Unit Size" .. (used >= RESERVE_CAPACITY and " (full)" or "")
     .. ": " .. table.concat(parts, ", "))
+  Print(self:RecruitmentText())
   Print("resources gold " .. wallet.gold .. "  wood " .. wallet.wood .. "  food " .. wallet.food)
   local area, where = self:Place()
   if area then

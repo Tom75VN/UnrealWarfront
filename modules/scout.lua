@@ -27,16 +27,33 @@ local SAME_ZONE_MAX = 420
 local SAME_CONTINENT = 480
 local OTHER_CONTINENT = 900
 local DISCOVERY = 3600
--- Zone sizes in yards (1.12 world map, not measured on OctoWoW) and continent,
--- by canonical map key (modules/map.lua). The same table as ZONE_YARDS in
--- tools/balance_sim.py; tools/smoke.py checks both stay equal.
+-- Zone sizes in yards (1.12 world map) and continent, by canonical map key
+-- (modules/map.lua): every zone or city with a departure place or a target. The
+-- sizes are those of core/compat.lua, except Westfall: 0.3.0 shipped this one,
+-- and every client must compute the same durations, so it only changes with the
+-- channel level (UW-0033). Checked by tools/travel_zones_sim.lua.
 local ZONES = {
   elwynn = { 3470.83, 2314.58, "EK" },
   westfall = { 4500.0, 3000.0, "EK" },
   durotar = { 5287.5, 3525.0, "KA" },
   barrens = { 10133.33, 6756.25, "KA" },
+  duskwood = { 2700, 1800, "EK" },
+  redridge = { 2170.83, 1447.92, "EK" },
+  stranglethorn = { 6381.25, 4254.17, "EK" },
+  arathi = { 3600, 2400, "EK" },
+  hilsbrad = { 3200, 2133.33, "EK" },
+  ashenvale = { 5766.67, 3843.75, "KA" },
+  stonetalonmountains = { 4883.33, 3256.25, "KA" },
+  dustwallow = { 5250, 3500, "KA" },
+  tanaris = { 6900, 4600, "KA" },
+  stormwindcity = { 1344.27, 896.36, "EK" },
+  ironforge = { 790.63, 527.61, "EK" },
+  undercity = { 959.38, 640.11, "EK" },
+  orgrimmar = { 1402.61, 935.42, "KA" },
+  thunderbluff = { 1043.75, 695.83, "KA" },
+  darnassus = { 1058.33, 705.71, "KA" },
 }
-local TARGET_TYPES = { OUTPOST = "Outpost", SETTLEMENT = "Settlement" }
+local TARGET_TYPES = { OUTPOST = "Outpost", SETTLEMENT = "Stronghold" }
 local ORIGIN_TYPES = { OUTPOST = true, SETTLEMENT = true, CAPITAL = true }
 local FACTIONS = { H = true, A = true }
 local MAX_RECORDS = 128
@@ -394,7 +411,7 @@ function Scout:Check(targetId, now)
   local origin, why = army:DeparturePlace()
   if not origin then return nil, why end
   local target = self:Target(targetId)
-  if not target then return nil, "only an Outpost or a Settlement can be scouted" end
+  if not target then return nil, "only an Outpost or a Stronghold can be scouted" end
   local faction = MyFaction()
   local owner, generation = WF.Capture:TargetOwner(target.id, now)
   if not FACTIONS[owner or ""] or owner == faction then
@@ -435,6 +452,8 @@ function Scout:Launch(targetId, op)
   r.repeatAt = now + REPEAT_AFTER
   self:SendOrder(r, now)
   Record("SCOUT_SENT", { target = f.target, origin = f.origin, op = f.op, gen = f.gen, dur = f.dur })
+  -- The scout already left the saved reserve: the order is saved with it.
+  self:Save()
   return true, r
 end
 
@@ -861,7 +880,7 @@ function Scout:PrintStatus()
   if shown == 0 and not mine then Print("no scouting under way for your faction") end
   local origin = WF.Army and WF.Army:DeparturePlace()
   if not origin then
-    Print("send a scout from your capital or an Outpost or Settlement of your faction: /wf scout <POI id>")
+    Print("send a scout from your capital or an Outpost or Stronghold of your faction: /wf scout <POI id>")
     return
   end
   for id, area in pairs(WF.Map.areas) do

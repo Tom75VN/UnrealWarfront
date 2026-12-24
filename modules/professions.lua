@@ -98,6 +98,7 @@ function Professions:Credit(kind, count)
   if added > 0 then
     self.rewarded = self.rewarded + added
     if WF.Print then WF.Print("+" .. added .. " " .. reward.name) end
+    if WF.ScoreFloat then pcall(WF.ScoreFloat.Gathered, WF.ScoreFloat, reward.resource, added) end
   end
   return added
 end

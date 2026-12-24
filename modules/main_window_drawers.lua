@@ -132,7 +132,10 @@ local function CardHeight()
   return math.floor((DRAWER_WIDTH + Extra() - 20) * FRONT_ZONE_TEXTURE_HEIGHT / FRONT_ZONE_TEXTURE_WIDTH + 0.5)
     + Gap("card")
 end
-local function SiegeTop() return 28 + FRONT_CARD_DROP + CardHeight() + 8 end -- "Your objective" panel top in the body
+-- Desktop: room under the panorama so the Defend row never sits on its gold frame.
+local function DefendDrop() return Window.host and 0 or 10 end
+-- "Your objective" panel top in the body.
+local function SiegeTop(drop) return 28 + FRONT_CARD_DROP + CardHeight() + (drop or 0) + 8 end
 local DRAWER_ROUTES = {
   { id = "KA", label = "Kalimdor" },
   { id = "EK", label = "Eastern Kingdoms" },
@@ -202,13 +205,21 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
   local index = mine and forward or rear
   local node = route.nodes[index]
   local attackId = node and node.id or (mine and index > #route.nodes and route.endpoint) or nil
-  local zone = FrontZoneName(attackId)
+  -- Nothing left to take: the card shows the last zone on your side's way.
+  local cardId = attackId
+  if not cardId then
+    local last = route.nodes[mine and #route.nodes or 1]
+    cardId = last and last.id
+  end
+  local zone = FrontZoneName(cardId)
   local status
-  if not attackId then
+  if not cardId then
     status = Paint("DIM", "Front endpoint")
   else
-    status = FactionText((capture:SiegeOwner(attackId, now)) or "N")
-    if faction and front:Paused(route, faction, now) then
+    status = FactionText((capture:SiegeOwner(cardId, now)) or "N")
+    if not attackId then
+      -- No target: neither paused nor contested.
+    elseif faction and front:Paused(route, faction, now) then
       status = status .. Paint("DIM", " - Paused")
     elseif forward == rear then
       status = status .. Paint("GOLD", " - Contested")
@@ -246,13 +257,19 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
     elseif level == 2 then
       status = Paint("WARN", WF.L("%s/%s Outposts lost", lost, links))
     else
-      status = Paint("DIM", "Targeted")
+      status = Paint("DIM", WF.L("Targeted"))
     end
     SetText(drawer.defend.name, "Defend: " .. (FrontZoneName(threatId) or "?"))
     SetText(drawer.defend.status, status)
   end
   local defending = level >= 1 and threatId ~= nil
   for _, region in pairs(drawer.defend) do Show(region, defending) end
+  local drop = defending and DefendDrop() or 0
+  if (drawer.defendDrop or 0) ~= drop then
+    drawer.defendDrop = drop
+    drawer.frontCard:SetHeight(CardHeight() + drop)
+    Place(drawer.siege, drawer.body, 10, -SiegeTop(drop))
+  end
   if Window.host then
     local shift = CardTextShift(drawer, defending)
     if drawer.cardShift ~= shift then
@@ -260,7 +277,7 @@ local function SetFrontLines(drawer, front, capture, route, faction, now)
       PlaceCardText(drawer)
     end
   end
-  return level, threatId, attackId
+  return level, threatId, cardId
 end
 
 local function SetFrontBackdrop(drawer, mapKey)
@@ -622,9 +639,10 @@ function Window:BuildFrontDrawer()
   Divider(DIVIDER_DIAMOND, 30, 6, FrontDrawer.owner, "RIGHT", 8, false)
   FrontDrawer.defend = {}
   FrontDrawer.defend.icon = Skin():Icon(frontCard, "icon.shield", 16, 16)
-  Place(FrontDrawer.defend.icon, frontCard, 12, -88 - Gap("card"))
-  FrontDrawer.defend.name = NewText(frontCard, "GameFontNormalSmall", 32, -89 - Gap("card"), 170)
-  FrontDrawer.defend.status = NewText(frontCard, "GameFontHighlightSmall", 202 + Extra(), -89 - Gap("card"),
+  local defendY = -88 - Gap("card") - DefendDrop()
+  Place(FrontDrawer.defend.icon, frontCard, 12, defendY)
+  FrontDrawer.defend.name = NewText(frontCard, "GameFontNormalSmall", 32, defendY - 1, 170)
+  FrontDrawer.defend.status = NewText(frontCard, "GameFontHighlightSmall", 202 + Extra(), defendY - 1,
     frontCard:GetWidth() - 214, "RIGHT")
 
   local stripTop = -SiegeTop()
@@ -1075,13 +1093,18 @@ function Window:RefreshFrontDrawer(now)
     target = forward
   elseif rear and front:CanBesiege(rear, faction, now) then
     target = rear
+  elseif route.endpoint and front:CanBesiege(route.endpoint, faction, now) then
+    target = route.endpoint -- every Settlement is held: the capital is next
   end
   local side = active and rec.side or faction
-  local area = target and WF.Map and WF.Map.areas[target]
-  local owner = target and (capture:SiegeOwner(target, now)) or "N"
-  local level, threatId, attackId = SetFrontLines(FrontDrawer, front, capture, route, faction, now)
-  local attackArea = attackId and WF.Map and WF.Map.areas[attackId]
-  SetFrontBackdrop(FrontDrawer, attackArea and attackArea.mapKey)
+  local level, threatId, cardId = SetFrontLines(FrontDrawer, front, capture, route, faction, now)
+  -- Nothing left to attack: the panel shows the last place your side holds.
+  local held = not target and faction and cardId and (capture:SiegeOwner(cardId, now)) == faction and cardId or nil
+  local shownId = target or held
+  local area = shownId and WF.Map and WF.Map.areas[shownId]
+  local owner = shownId and (capture:SiegeOwner(shownId, now)) or "N"
+  local cardArea = cardId and WF.Map and WF.Map.areas[cardId]
+  SetFrontBackdrop(FrontDrawer, cardArea and cardArea.mapKey)
   local siegeTitle = active and "Siege in progress" or "Your objective"
   if FrontDrawer.siegeTitleText ~= siegeTitle then
     FrontDrawer.siegeTitleText = siegeTitle
@@ -1095,17 +1118,18 @@ function Window:RefreshFrontDrawer(now)
     SetText(FrontDrawer.targetName, AreaName(area))
     SetText(FrontDrawer.targetOwner, active and (FactionText(side) .. " attacking") or FactionText(owner))
   else
-    SetText(FrontDrawer.targetName, "No available Settlement")
+    SetText(FrontDrawer.targetName, "No available Stronghold")
     SetText(FrontDrawer.targetOwner, Paint("DIM", "Front endpoint"))
   end
   Show(FrontDrawer.targetIcon, area ~= nil and not ringed)
   Show(FrontDrawer.clockIcon, active and not ringed)
   if ringed then SetGoldClock(FrontDrawer, left) end
-  SetText(FrontDrawer.clock, active and front.Clock(left) or Paint("DIM", "Not started"))
+  SetText(FrontDrawer.clock, active and front.Clock(left)
+    or (held and Paint("GOLD", WF.L("Captured")) or Paint("DIM", "Not started")))
 
   -- The medallions replace the "every Outpost held" check; the siege line
   -- repeats the countdown above, so both leave the checklist with them.
-  local medallions = SetOutpostRow(FrontDrawer, capture, target, side, now)
+  local medallions = SetOutpostRow(FrontDrawer, capture, shownId, side, now)
   local checkTop, checkSlots = medallions and -(OUTPOST_ROW_BOTTOM + Gap("outposts") + 5 + Gap("check"))
     or -68 - Gap("target"), medallions and 1 or 3
   if FrontDrawer.checkTop ~= checkTop then
@@ -1153,7 +1177,7 @@ function Window:RefreshFrontDrawer(now)
       .. Paint("DIM", WF.L("  -  Outposts %s / %s (%s held)", outpostUsed, outpostCapacity, outposts)))
   end
   -- Fit the drawer: objective panel, victory goal strip, then the Garrison rows when shown.
-  local bodyHeight = SiegeTop() + FrontDrawer.siegeHeight + 8 + Gap("stripGap")
+  local bodyHeight = SiegeTop(FrontDrawer.defendDrop) + FrontDrawer.siegeHeight + 8 + Gap("stripGap")
     + GOAL_STRIP_HEIGHT + Gap("strip") + (defended and FRONT_GARRISON_H + Gap("check") or 0) + FRONT_BODY_PAD
   if FrontDrawer.bodyHeight ~= bodyHeight then
     FrontDrawer.bodyHeight = bodyHeight
@@ -1167,8 +1191,18 @@ function Window:RefreshFrontDrawer(now)
       FrontDrawer.clip:SetHeight(height)
     end
   end
-  SetGoalText(FrontDrawer.outcome, FrontDrawer.outcomeHover,
-    (preview and preview.goal)
-      or (target and Outcome(front, route, target, side, now) or "The route has reached its endpoint"))
+  local goal = preview and preview.goal
+  if not goal then
+    if target then
+      goal = Outcome(front, route, target, side, now)
+    elseif held and area and not (front.byCapital and front.byCapital[held]) then
+      goal = "Defend: " .. AreaName(area)
+    elseif held then
+      goal = "The campaign is won"
+    else
+      goal = "The route has reached its endpoint"
+    end
+  end
+  SetGoalText(FrontDrawer.outcome, FrontDrawer.outcomeHover, goal)
 end
 

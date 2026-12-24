@@ -36,7 +36,7 @@ local function GuideSteps()
   return {
     { "Gather", "guide.gather", "In a Gold Mine, Forest or Farm, PvP flag on: +" .. stock.GATHER_AMOUNT
       .. " every " .. stock.GATHER_TICK .. "s. Stocks are shared and refill slowly." },
-    { "Recruit", "guide.recruit", "Inside your capital, or a Settlement or War Camp your faction holds, spend resources on units. Reserve: "
+    { "Recruit", "guide.recruit", "Inside your capital, or a Stronghold or War Camp your faction holds, spend resources on units. Reserve: "
       .. army.RESERVE_CAPACITY .. " Unit Size." },
     { "Capture", "guide.capture", "Stay in an enemy or neutral Outpost or War Camp, PvP flag on, until the bar is full."
       .. " War Camps your side holds speed its travel and captures on their continent." },
@@ -44,7 +44,7 @@ local function GuideSteps()
     { "Scout", "guide.scout", "Send a " .. army:Name("SCOUT") .. " to an enemy place: your faction sees it for "
       .. math.floor(scout.DISCOVERY / 60) .. " minutes." },
     { "Attack", "guide.attack", "Pick a found target, choose units within your Assault Capacity and send them. They never come back." },
-    { "Conquer", "guide.conquer", "Only Settlements on your faction's front. Take every Outpost of the zone to open a "
+    { "Conquer", "guide.conquer", "Only Strongholds on your faction's front. Take every Outpost of the zone to open a "
       .. math.floor((WF.Front and WF.Front.WINDOW or 10800) / 3600) .. "-hour siege, scout it, then " .. capture.SIEGE_ATTACKERS
       .. " players stand inside. A garrison slows it, never blocks it." },
     { "A living world", "icon.warning", "The war moves as players play; news can arrive late. Optional: the Warfront Companion keeps your map fresher." },
@@ -237,6 +237,8 @@ local RANK_PINNED_SLOTS = 2
 -- The client has no class and race icons to draw: the name's colour tells the class.
 local RANK_NAME_X = 38
 local RANK_NAME_WIDTH = 210
+-- Faction emblem before the name, larger on mobile's taller rows.
+local RANK_EMBLEM = { W = 15, H = 18, GAP = 5, MOBILE = 1.33, Alliance = "badge.alliance", Horde = "badge.horde" }
 local RANK_VALUES_X = 252
 local RANK_VALUE_WIDTH = 66
 
@@ -264,7 +266,14 @@ local function RankRow(parent, width, height)
   -- Texts and icons are vertically centered in the row.
   local y = -math.floor((height - RANK_TEXT_HEIGHT) / 2)
   row.rank = RankText(row, "GameFontHighlightSmall", 2, y, 30, "RIGHT")
-  row.name = RankText(row, "GameFontHighlightSmall", RANK_NAME_X, y, RANK_NAME_WIDTH)
+  local scale = row.wfMobile and RANK_EMBLEM.MOBILE or 1
+  local emblemWidth, emblemHeight = RANK_EMBLEM.W * scale, RANK_EMBLEM.H * scale
+  row.emblem = Skin():Icon(row, nil, emblemWidth, emblemHeight)
+  Place(row.emblem, row, RANK_NAME_X, -(height - emblemHeight) / 2)
+  row.emblem:Hide()
+  -- The name keeps its place without an emblem, so names stay aligned.
+  local indent = emblemWidth + RANK_EMBLEM.GAP
+  row.name = RankText(row, "GameFontHighlightSmall", RANK_NAME_X + indent, y, RANK_NAME_WIDTH - indent)
   row.values = {}
   for column = 1, 5 do
     row.values[column] = RankText(row, "GameFontHighlightSmall",
@@ -274,7 +283,7 @@ local function RankRow(parent, width, height)
     local mobile = row.wfMobile
     mobile.OnWidth(row, function(room)
       local extra = room - (CONTENT_WIDTH - 2 * RANK_INSET - 12 - Scroll.GUTTER)
-      Kit.SetRoom(row.name, RANK_NAME_WIDTH + extra * 0.5)
+      Kit.SetRoom(row.name, RANK_NAME_WIDTH - indent + extra * 0.5)
       local columnWidth = RANK_VALUE_WIDTH + extra * 0.1
       for column, value in ipairs(row.values) do
         Place(value, row, RANK_VALUES_X + extra * 0.5 + (column - 1) * columnWidth, y)
@@ -285,17 +294,34 @@ local function RankRow(parent, width, height)
   return row
 end
 
+-- The row's own faction, else the one the Players tab knows for that player.
+local function FillRankEmblem(emblem, item, who)
+  local faction = item.faction
+  if not faction and who == "players" and WF.Players and item.name then
+    faction = WF.Players:Faction(item.name, WF.Now())
+  end
+  local piece = RANK_EMBLEM[faction or ""]
+  if emblem.piece == piece then return end
+  emblem.piece = piece
+  if piece then Skin():Apply(emblem, piece) end
+  Show(emblem, piece ~= nil)
+end
+
 local function FillRankRow(row, item, view, who)
   local board = view.board
+  FillRankEmblem(row.emblem, item, who)
   local rank = item.rank and tostring(item.rank) or ""
   SetText(row.rank, item.own and Paint("GOLD", rank) or rank)
   local name = WF.Scoreboard.NameText(item, who)
-  if item.own then name = name .. Paint("GOLD", " (you)") end
-  if item.share then name = name .. Paint("DIM", " your part: " .. WF.Scoreboard.Format({ v = item.share }, "v")) end
-  if item.plus and item.plus > 0 then
-    name = name .. Paint("GOOD", " +" .. WF.Scoreboard.Format({ v = item.plus }, "v") .. " this campaign")
+  if item.own then name = name .. Paint("GOLD", WF.L(" (you)")) end
+  if item.share then
+    name = name .. Paint("DIM", WF.L(" your part: ") .. WF.Scoreboard.Format({ v = item.share }, "v"))
   end
-  SetText(row.name, name)
+  if item.plus and item.plus > 0 then
+    name = name .. Paint("GOOD", " +" .. WF.Scoreboard.Format({ v = item.plus }, "v") .. WF.L(" this campaign"))
+  end
+  -- Raw: a player or guild name is never translated.
+  SetText(row.name, name, true)
   for column = 1, 5 do
     local spec = board.columns[column]
     local text = ""
@@ -519,8 +545,9 @@ function Ranks:Build()
       local spec = Ranks.view and Ranks.view.board.columns[b.column]
       if not spec then return end
       GameTooltip:SetOwner(b, "ANCHOR_TOP")
-      GameTooltip:AddLine(spec.key == Ranks.view.sortKey and ("Ranked by " .. spec.label)
-        or ("Click to rank by " .. spec.label), 1, 1, 1)
+      GameTooltip:AddLine(spec.key == Ranks.view.sortKey and ("Ranked by " .. WF.L(spec.label))
+        or ("Click to rank by " .. WF.L(spec.label)), 1, 1, 1)
+      if spec.note then GameTooltip:AddLine(spec.note, 0.8, 0.8, 0.8) end
       Window.LocalizeTooltip(GameTooltip)
       GameTooltip:Show()
     end)
@@ -611,7 +638,9 @@ function Ranks:Update(now)
   local width = self.list.panel.width
   local hint = scoreboard.CompanionHint and scoreboard.CompanionHint()
   SetText(self.updated, hint and Paint("GOLD", hint) or Paint("DIM", scoreboard.UpdatedText(view.updated) or ""))
-  if self.drawnView == view and self.drawnOffset == self.list.offset
+  -- Changes when a new player's faction is learned: an emblem may be missing.
+  local factions = WF.Players and WF.Players.savedCount
+  if self.drawnView == view and self.drawnOffset == self.list.offset and self.drawnFactions == factions
     and self.drawnLanguage == language and self.drawnWidth == width then return end
   local board = view.board
   self:RefreshFilters()
@@ -649,7 +678,7 @@ function Ranks:Update(now)
   SetText(self.subtitle, Paint("DIM", board.subtitle))
   -- Decision 0110 § 6: the Companion hint, highlighted, takes the update line.
   self.drawnView, self.drawnOffset = view, self.list.offset
-  self.drawnLanguage, self.drawnWidth = language, width
+  self.drawnLanguage, self.drawnWidth, self.drawnFactions = language, width, factions
 end
 
 -- Each column title is centered over the widest right-aligned value of the
@@ -861,9 +890,9 @@ function Online:Update(now)
       else
         icon:Hide()
       end
-      if name == me then name = Paint("GOLD", name .. " (you)")
-      elseif tag then name = name .. " " .. Paint("DIM", ONLINE_TAGS[tag] or "") end
-      SetText(row.cells[column], name or "")
+      if name == me then name = Paint("GOLD", name .. WF.L(" (you)"))
+      elseif tag then name = name .. " " .. Paint("DIM", WF.L(ONLINE_TAGS[tag] or "")) end
+      SetText(row.cells[column], name or "", true)
       if name then row.boxes[column]:Show() else row.boxes[column]:Hide() end
       column = column + 1
     end
@@ -888,6 +917,6 @@ function Online:Summary()
   return count .. " players online"
 end
 
-Window:AddTab("ranks", "Scoreboard", Ranks)
+Window:AddTab("ranks", "Leaderboard", Ranks)
 Window:AddTab("players", "Players", Online, nil, true)
 Window:AddTab("guide", "Guide", Guide, nil, true)

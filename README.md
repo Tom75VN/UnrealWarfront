@@ -4,7 +4,7 @@
 
 <p align="center">
 Warfront turns <strong>Emberveil</strong> (Azeroth Launcher) into a <strong>persistent</strong> war between the factions.<br>
-Capture outposts and settlements across Eastern Kingdoms and Kalimdor, raise armies and march on the <strong>enemy capital</strong>.<br>
+Capture outposts and strongholds across Eastern Kingdoms and Kalimdor, raise armies and march on the <strong>enemy capital</strong>.<br>
 <strong>Every capture counts for your whole faction, and the map keeps the score.</strong>
 </p>
 
@@ -26,8 +26,8 @@ Turn your PvP flag on and outnumber the enemy inside: the bar fills for the side
 
 <p align="center"><img src="https://media.forgecdn.net/attachments/2241/638/03-every-zone-counts-gif.gif" alt="A zone map turning to the Alliance" width="850"></p>
 
-<p align="center"><strong>Capture every Outpost of a front to lay siege to its Settlement.</strong><br>
-Then capture the Settlement during its <strong>3-hour siege</strong>, for your whole faction.</p>
+<p align="center"><strong>Capture every Outpost of a front to lay siege to its Stronghold.</strong><br>
+Then capture the Stronghold during its <strong>3-hour siege</strong>, for your whole faction.</p>
 
 ## Win the campaign
 
@@ -47,7 +47,7 @@ The more you hold on a continent, the bigger the bonus there: up to <strong>35% 
 
 <p align="center"><img src="https://media.forgecdn.net/attachments/2241/641/06-gather-gif.gif" alt="Gathering food at a farm" width="560"></p>
 
-<p align="center"><strong>Collect resources to level up your Settlements and recruit your army.</strong><br>
+<p align="center"><strong>Collect resources to level up your Strongholds and recruit your army.</strong><br>
 Gold Mines, Forests and Farms give gold, wood and food, and your professions add to the haul.</p>
 
 ## Raise an army
@@ -59,16 +59,16 @@ Footmen, Riflemen and Mortar Teams each beat another: scout first, then send the
 
 ## Garrison your places
 
-<p align="center"><img src="https://media.forgecdn.net/attachments/2241/646/11-garrison-gif.gif" alt="Giving units to a Settlement's garrison" width="836"></p>
+<p align="center"><img src="https://media.forgecdn.net/attachments/2241/646/11-garrison-gif.gif" alt="Giving units to a Stronghold's garrison" width="836"></p>
 
 <p align="center"><strong>Add troops to a garrison to make enemy captures longer.</strong><br>
-Up to <strong>8 minutes</strong> for an Outpost and <strong>18 minutes</strong> for a Settlement: time for your side to come and defend.</p>
+Up to <strong>8 minutes</strong> for an Outpost and <strong>18 minutes</strong> for a Stronghold: time for your side to come and defend.</p>
 
-## Level up your Settlements
+## Level up your Strongholds
 
-<p align="center"><img src="https://media.forgecdn.net/attachments/2241/645/10-settlement-level-gif.gif" alt="Filling a Settlement's War Chest to reach level 2" width="850"></p>
+<p align="center"><img src="https://media.forgecdn.net/attachments/2241/645/10-settlement-level-gif.gif" alt="Filling a Stronghold's War Chest to reach level 2" width="850"></p>
 
-<p align="center"><strong>Increase a Settlement's garrison size for a stronger defense.</strong><br>
+<p align="center"><strong>Increase a Stronghold's garrison size for a stronger defense.</strong><br>
 Fill its War Chest with gold and wood: from <strong>28</strong> to <strong>40</strong>, then <strong>50</strong> Unit Size.</p>
 
 ## Climb the rankings

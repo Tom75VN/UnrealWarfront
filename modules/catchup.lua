@@ -338,6 +338,12 @@ function Catchup:DigestBodies()
   return bodies, mine
 end
 
+-- A campaign change: the queued answers name the owners of the one that ended
+-- and would leave under the new campaign's header.
+function Catchup:ResetCampaign()
+  self.out = {}
+end
+
 function Catchup:SendDigest(now)
   local bodies, mine = self:DigestBodies()
   local parts, count = #bodies, 0

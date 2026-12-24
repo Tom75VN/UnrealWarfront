@@ -44,7 +44,12 @@ function Alerts:DisplayNext()
     local item = table.remove(self.queue, 1)
     if self:Enabled(item.category, item.kind) then
       self.active = item
-      local shown, waits = hud:ShowAlert(item.text, item.title, item.side, item.sound, item.category)
+      -- A banner that fails must neither stop the caller nor hold the next ones.
+      local ok, shown, waits = pcall(hud.ShowAlert, hud, item.text, item.title, item.side, item.sound, item.category)
+      if not ok then
+        if WF.RecordError then WF.RecordError("alert banner", shown) end
+        shown, waits = false, false
+      end
       if waits then return true end
       self.active = nil
       if shown then return self:DisplayNext() end

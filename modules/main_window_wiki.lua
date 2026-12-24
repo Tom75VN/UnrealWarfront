@@ -23,7 +23,7 @@ Wiki.CATEGORIES = {
   { title = "Economy", pages = { "resources", "gathering", "professions" } },
   { title = "Army", pages = { "units", "counters", "reserve", "garrisons", "warchest" } },
   { title = "Warfare", pages = { "scouting", "attacks", "battles", "travel" } },
-  { title = "Scoreboard", pages = { "scoreboard", "points" } },
+  { title = "Leaderboard", pages = { "scoreboard", "points" } },
   { title = "Help", pages = { "news", "companion", "glossary" } },
 }
 
@@ -106,7 +106,7 @@ Wiki.PAGES = P
 
 P.welcome = { title = "Welcome to Warfront", build = function()
   return {
-    "Alliance and Horde fight over the open world's {outposts|Outposts}, {settlements|Settlements} and"
+    "Alliance and Horde fight over the open world's {outposts|Outposts}, {settlements|Strongholds} and"
       .. " {warcamps|War Camps}. Orange words are links; Back returns.",
     "# The game loop",
     "- {gathering|Gather} gold, wood and food.",
@@ -114,7 +114,7 @@ P.welcome = { title = "Welcome to Warfront", build = function()
     "- {capture|Capture} Outposts and War Camps.",
     "- Defend with {garrisons}.",
     "- {scouting|Scout}, then {attacks|attack}.",
-    "- Take a zone's Outposts to open its Settlement {siege}.",
+    "- Take a zone's Outposts to open its Stronghold {siege}.",
     "- Reach the enemy {capitals|capital} to win the {campaigns|campaign}.",
     "# Start here",
     "{joining|Taking part}, {window|the window}, {map|the map}, {commands|commands}, {glossary}.",
@@ -139,7 +139,7 @@ P.window = { title = "The Warfront window", build = function()
     "- Resources: your {resources} and {gathering}.",
     "- Army: {reserve} and recruiting; its Garrison tab inside your places ({garrisons}).",
     "- War: campaign time left, {front|fronts}, open {siege|sieges}.",
-    "- Scoreboard: {scoreboard|rankings}.",
+    "- Leaderboard: {scoreboard|rankings}.",
     "- Players: Warfront players around you.",
     "- Right drawer: your Active Front objective. Bottom drawer: {news}.",
   }
@@ -169,11 +169,11 @@ end }
 P.map = { title = "Map and places", build = function()
   return {
     "On the world, continent and mini maps; the world map's Warfront checkbox hides them.",
-    "- Capturable: {outposts|Outpost}, {settlements|Settlement}, {warcamps|War Camp}, {capitals|Capital}.",
+    "- Capturable: {outposts|Outpost}, {settlements|Stronghold}, {warcamps|War Camp}, {capitals|Capital}.",
     "- Shared, never captured: {resourcepois|Gold Mine, Forest, Farm}.",
     "# Reading it",
     "- Area colour = owner: blue Alliance, red Horde, grey neutral.",
-    "- Icon: challenger past 50%, Settlement level 1 to 3, siege animation.",
+    "- Icon: challenger past 50%, Stronghold level 1 to 3, siege animation.",
     "- Route: emblems on held stops, gold active front, grey locked parts.",
     "- Dotted lines: scouts and armies marching (sender and units hidden).",
     "- Hover: owner, capture, garrison, siege, scouting, armies.",
@@ -194,7 +194,7 @@ P.outposts = { title = "Outposts", build = function()
   }
 end }
 
-P.settlements = { title = "Settlements", build = function()
+P.settlements = { title = "Strongholds", build = function()
   local cap, sizes = WF.Capture, WF.Garrison.SETTLEMENT_CAPACITY
   return {
     "Route stops, neutral at start, taken by {siege} only.",
@@ -202,7 +202,6 @@ P.settlements = { title = "Settlements", build = function()
       .. " with a full garrison.",
     "- Garrison: " .. sizes[1] .. " / " .. sizes[2] .. " / " .. sizes[3] .. " Unit Size by {warchest|level}.",
     "- Held: recruit here, send {scouting|scouts} and {attacks|armies}, raise your Assault Capacity.",
-    "- Enemy-held zone: +30% {gathering}.",
     "- Lost: garrison, level and War Chest reset.",
   }
 end }
@@ -260,14 +259,14 @@ P.capture = { title = "Capturing a place", build = function()
     "- Empty: returns at half speed.",
     "- Enemy place: yours at 100%. Neutral: first push the other side back to 0.",
     "# Full bar",
-    "- {outposts|Outpost} " .. Time(cap.CAPTURE_DURATION) .. " to " .. Time(cap.OUTPOST_MAX_DURATION) .. ", {settlements|Settlement} "
+    "- {outposts|Outpost} " .. Time(cap.CAPTURE_DURATION) .. " to " .. Time(cap.OUTPOST_MAX_DURATION) .. ", {settlements|Stronghold} "
       .. Time(cap.SETTLEMENT_DURATION) .. " to " .. Time(cap.SETTLEMENT_MAX_DURATION) .. " (by garrison).",
     "- {warcamps|War Camp} " .. Time(cap.WAR_CAMP_DURATION) .. ", {capitals|Capital} " .. Time(cap.CAPITAL_DURATION) .. ".",
     "- Garrison changes keep the reached %; your {network|Front Network} can shorten it.",
     "# Also",
     "- Where you may attack: {front|Active Front}. Defending is always open.",
     "- A start alerts the enemy (banner, chat, sound; once a minute per place).",
-    "- A capture wipes the garrison; a Settlement also loses its level and {warchest|War Chest}.",
+    "- A capture wipes the garrison; a Stronghold also loses its level and {warchest|War Chest}.",
   }
 end }
 
@@ -297,7 +296,7 @@ P.campaigns = { title = "Campaigns", build = function()
   end
   local rest = {
     "- Up to 14 days; ends at once when a {capitals|capital} falls. The next starts immediately.",
-    "- Winner: the capital taker; at the time limit, the most route Settlements; otherwise none.",
+    "- Winner: the capital taker; at the time limit, the most route Strongholds; otherwise none.",
     "# New campaign",
     "- All places neutral; garrisons, War Chests, levels and scouting cleared.",
     "- You keep your {resources} and {reserve}; marching armies and waiting gifts return to it.",
@@ -311,7 +310,7 @@ end }
 
 P.front = { title = "Active Front", build = function()
   local front = WF.Front
-  local lines = { "One route of Settlements per continent, ending at the defender's {capitals|capital}." }
+  local lines = { "One route of Strongholds per continent, ending at the defender's {capitals|capital}." }
   local routes = front and front.HasRoutes and front:HasRoutes() and front.routes
   if type(routes) == "table" and #routes > 0 then
     for r = 1, #routes do
@@ -329,7 +328,7 @@ P.front = { title = "Active Front", build = function()
   end
   local rest = {
     "# Rules",
-    "- Your target: the next Settlement after your held chain, from your end. Never skipped.",
+    "- Your target: the next Stronghold after your held chain, from your end. Never skipped.",
     "- {outposts|Outposts}: capturable from your end to your target's zone.",
     "- All Outposts of the target zone start its {siege} (one per continent at a time).",
     "- During a siege its zone's Outposts are locked, and the defender cannot attack in its own target zone"
@@ -341,7 +340,7 @@ P.front = { title = "Active Front", build = function()
   return lines
 end }
 
-P.siege = { title = "Settlement sieges", build = function()
+P.siege = { title = "Stronghold sieges", build = function()
   local cap, front = WF.Capture, WF.Front
   return {
     "Starts when your faction takes the last {outposts|Outpost} of its target zone. Lasts " .. Time(front.WINDOW) .. ".",
@@ -353,7 +352,7 @@ P.siege = { title = "Settlement sieges", build = function()
     "The War tab checks each one.",
     "# Capture",
     "- " .. Time(cap.SETTLEMENT_DURATION) .. " to " .. Time(cap.SETTLEMENT_MAX_DURATION) .. " by garrison; never blocked by it.",
-    "- Lone attacker, empty enemy Settlement: frozen.",
+    "- Lone attacker, empty enemy Stronghold: frozen.",
     "- Nobody inside: slow return; open until the siege ends.",
     "- Taken: garrison, level and {warchest|War Chest} reset. Held: the besieger's Outposts turn neutral.",
     "# Armies and gifts",
@@ -367,7 +366,7 @@ P.capitalsiege = { title = "Capital sieges", build = function()
   local cap, front = WF.Capture, WF.Front
   return {
     "Starts once the advancing faction holds its whole route. Lasts " .. Time(front.CAPITAL_WINDOW) .. ".",
-    "- Locks every Outpost and Settlement of that continent; the other goes on.",
+    "- Locks every Outpost and Stronghold of that continent; the other goes on.",
     "- Never in a {campaigns|campaign}'s last 24 hours.",
     "# Capture",
     "- " .. cap.CAPITAL_ATTACKERS .. "+ attackers inside, more than defenders; " .. Time(cap.CAPITAL_DURATION) .. ".",
@@ -375,7 +374,7 @@ P.capitalsiege = { title = "Capital sieges", build = function()
     "- Under " .. cap.CAPITAL_ATTACKERS .. " attackers: frozen. None: slow return. More defenders: pushed back.",
     "# Result",
     "- Fallen: campaign won ({points|10 points} per attacker inside).",
-    "- Held: the last Settlement and its Outposts turn neutral.",
+    "- Held: the last Stronghold and its Outposts turn neutral.",
   }
 end }
 
@@ -385,7 +384,7 @@ P.network = { title = "Front Network", build = function()
     "{warcamps|War Camps} your faction holds on a continent:",
     "- Travel: {scouting|scouts} and {attacks|armies} going there up to " .. net.TRAVEL_MAX .. "% faster (set at"
       .. " departure).",
-    "- Capture: your Outpost and Settlement captures there up to " .. net.CAPTURE_MAX .. "% faster while you"
+    "- Capture: your Outpost and Stronghold captures there up to " .. net.CAPTURE_MAX .. "% faster while you"
       .. " outnumber the enemy.",
     "- Not for War Camps or capitals.",
   }
@@ -439,7 +438,6 @@ P.gathering = { title = "Gathering", build = function()
       .. stock.GATHER_TICK .. " s.",
     "- Shared stock; empty gives nothing until it refills.",
     "- A full resource stops that one.",
-    "- Enemy-held zone: +30% (\"+30% enemy land\"). Not in your own, neutral or off-route zones.",
   }
 end }
 
@@ -505,8 +503,12 @@ end }
 P.reserve = { title = "Reserve and recruiting", build = function()
   return {
     "Up to " .. WF.Army.RESERVE_CAPACITY .. " Unit Size, scouts included; kept across {campaigns|campaigns}.",
-    "- Recruit in your {capitals|capital}, or a held {settlements|Settlement} or {warcamps|War Camp}.",
+    "- Recruit in your {capitals|capital}, or a held {settlements|Stronghold} or {warcamps|War Camp}.",
     "- Army tab (+1, +5) or /wf recruit. All or nothing.",
+    "- Recruitment Capacity: " .. WF.Army.RECRUITMENT_CAPACITY
+      .. ", shared by all your characters on this device. A combat unit uses its Unit Size, a scout none.",
+    "- It regains 1 every " .. math.floor(WF.Army.RECRUITMENT_PERIOD / 60)
+      .. " minutes, even offline, and is full at each new {campaigns|campaign}.",
     "- Units leave for {garrisons}, {scouting|scouts} and {attacks|armies} and never return (except armies"
       .. " marching when a campaign ends).",
   }
@@ -516,13 +518,13 @@ P.garrisons = { title = "Garrisons", build = function()
   local cap, gar = WF.Capture, WF.Garrison
   local sizes = gar.SETTLEMENT_CAPACITY
   return {
-    "Units given to a held {outposts|Outpost} or {settlements|Settlement}, from inside. Final.",
-    "- Capacity: Outpost " .. gar.OUTPOST_CAPACITY .. "; Settlement " .. sizes[1] .. " / " .. sizes[2] .. " / "
+    "Units given to a held {outposts|Outpost} or {settlements|Stronghold}, from inside. Final.",
+    "- Capacity: Outpost " .. gar.OUTPOST_CAPACITY .. "; Stronghold " .. sizes[1] .. " / " .. sizes[2] .. " / "
       .. sizes[3] .. " by {warchest|level}.",
-    "- Slows enemy captures (Outpost up to " .. Time(cap.OUTPOST_MAX_DURATION) .. ", Settlement "
+    "- Slows enemy captures (Outpost up to " .. Time(cap.OUTPOST_MAX_DURATION) .. ", Stronghold "
       .. Time(cap.SETTLEMENT_MAX_DURATION) .. "); never blocks.",
     "- Fought by {attacks|armies}, seen by {scouting|scouts}, wiped by a capture.",
-    "- No scouts; nothing for a neutral Settlement.",
+    "- No scouts; nothing for a neutral Stronghold.",
     "# Gifts blocked",
     "- during an enemy capture;",
     "- 2 min before an enemy army arrives;",
@@ -537,12 +539,12 @@ P.warchest = { title = "War Chest and levels", build = function()
   local gar = WF.Garrison
   local gold, wood, sizes = gar.LEVEL_GOLD, gar.LEVEL_WOOD, gar.SETTLEMENT_CAPACITY
   return {
-    "Gold and wood given to a held {settlements|Settlement} (final). Totals set its level:",
+    "Gold and wood given to a held {settlements|Stronghold} (final). Totals set its level:",
     "- Level 1: garrison " .. sizes[1] .. ".",
     "- Level 2: " .. Num(gold[2]) .. " gold + " .. Num(wood[2]) .. " wood; garrison " .. sizes[2] .. ".",
     "- Level 3: " .. Num(gold[3]) .. " gold + " .. Num(wood[3]) .. " wood; garrison " .. sizes[3] .. ".",
     "",
-    "Closed during an enemy capture. Reset when the Settlement falls or a {campaigns|campaign} ends. Counts as"
+    "Closed during an enemy capture. Reset when the Stronghold falls or a {campaigns|campaign} ends. Counts as"
       .. " {points|War effort}.",
   }
 end }
@@ -552,8 +554,8 @@ end }
 P.scouting = { title = "Scouting", build = function()
   local scout = WF.Army.UNITS.SCOUT.names
   return {
-    "Send a " .. WF.L(scout.A) .. " / " .. WF.L(scout.H) .. " from your Outpost, Settlement or capital to an enemy Outpost or"
-      .. " Settlement. Used up.",
+    "Send a " .. WF.L(scout.A) .. " / " .. WF.L(scout.H) .. " from your Outpost, Stronghold or capital to an enemy Outpost or"
+      .. " Stronghold. Used up.",
     "- Arrival: target discovered " .. Time(WF.Scout.DISCOVERY) .. " for your faction (garrison visible,"
       .. " {attacks} allowed).",
     "- One scout out per player; none to a discovered target or one already scouted toward.",
@@ -569,14 +571,14 @@ P.attacks = { title = "Attacks", build = function()
   local min, max = atk.ASSAULT.min, atk.ASSAULT.max
   local total = SettlementsInPlay()
   local lines = {
-    "From your Outpost, Settlement or capital to a {scouting|discovered} enemy Outpost or Settlement (Settlement:"
+    "From your Outpost, Stronghold or capital to a {scouting|discovered} enemy Outpost or Stronghold (Stronghold:"
       .. " {siege} only).",
     "- One per player; units never return.",
     "- Target changes hands first: cancelled, units lost.",
     "- The enemy sees the route, not the army.",
     "- Time: {travel}; then a {battles|battle}.",
     "# Assault Capacity",
-    "Max army Unit Size, " .. min .. " to " .. max .. " by Settlements held:",
+    "Max army Unit Size, " .. min .. " to " .. max .. " by Strongholds held:",
   }
   if total > 0 then
     local values, span = {}, max - min
@@ -601,7 +603,7 @@ P.battles = { title = "Battles", build = function()
     "- The army is spent.",
     "# Reinforcement lock (after kills)",
     "- Outpost: 1 min per Unit Size sent, max " .. Time(WF.Attack.LOCK_MAX) .. ", not stacked.",
-    "- Besieged Settlement: 5 min.",
+    "- Besieged Stronghold: 5 min.",
   }
 end }
 
@@ -618,11 +620,12 @@ end }
 
 -- Scoreboard ------------------------------------------------------------------------
 
-P.scoreboard = { title = "Scoreboard", build = function()
+P.scoreboard = { title = "Leaderboard", build = function()
   return {
     "- Current {campaigns|campaign} or History; Players or Guilds.",
     "- Boards: Territory, PvP, War effort ({points}).",
     "- Click a column title to sort.",
+    "- Confirmed: points from captures that other players saw too.",
     "- Your row and your guild's always show (in the top 100 or below it).",
     "- Full rankings need the {companion|Companion} (yours, or a guild or group member's).",
   }
@@ -632,7 +635,7 @@ P.points = { title = "Scoring points", build = function()
   local units = WF.Army.UNITS
   return {
     "# Territory",
-    "- Capture: {warcamps|War Camp} 2, {outposts|Outpost} 4, {settlements|Settlement} 20, {capitals|capital} 80"
+    "- Capture: {warcamps|War Camp} 2, {outposts|Outpost} 4, {settlements|Stronghold} 20, {capitals|capital} 80"
       .. " (inside during its last minute).",
     "- Defense, half: 1, 2, 10, 40. A real enemy capture fails while you hold the place to the end.",
     "- Captures once per place per hour; defenses once per siege, or per hour where there is none.",
@@ -672,7 +675,7 @@ end }
 
 P.glossary = { title = "Glossary", build = function()
   return {
-    "- {front|Active Front}: the next Settlement a faction may besiege.",
+    "- {front|Active Front}: the next Stronghold a faction may besiege.",
     "- {attacks|Assault Capacity}: max Unit Size of one army.",
     "- {campaigns|Campaign}: up to 14 days, ends when a capital falls.",
     "- {capitals|Capital}: Stormwind or Orgrimmar.",
@@ -680,13 +683,13 @@ P.glossary = { title = "Glossary", build = function()
     "- {scouting|Discovered}: scouted by your faction in the last hour.",
     "- {network|Front Network}: your held War Camps' bonuses.",
     "- {garrisons|Garrison}: units defending a place.",
-    "- {outposts|Outpost}: capturable place around a Settlement.",
+    "- {outposts|Outpost}: capturable place around a Stronghold.",
     "- {reserve|Reserve}: your own units.",
-    "- {settlements|Settlement}: route stop, taken by siege.",
-    "- {siege|Siege}: timed window to take a Settlement or capital.",
+    "- {settlements|Stronghold}: route stop, taken by siege.",
+    "- {siege|Siege}: timed window to take a Stronghold or capital.",
     "- {units|Unit Size}: room a unit takes.",
     "- {warcamps|War Camp}: open camp feeding the Front Network.",
-    "- {warchest|War Chest}: gold and wood that level a Settlement.",
+    "- {warchest|War Chest}: gold and wood that level a Stronghold.",
     "- {points|War effort}: what you gave to the war.",
   }
 end }

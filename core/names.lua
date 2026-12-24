@@ -102,6 +102,14 @@ function Names.Valid(name)
   return true
 end
 
+-- A saved name whose non-ASCII bytes an older version wrote as \xNN, back to
+-- plain bytes; any other name as is. Nil when that version had cut it.
+function Names.Unescape(name)
+  if type(name) ~= "string" or not strFind(name, "\\x%x%x") then return name end
+  if strSub(name, -3) == "..." then return nil end
+  return (strGsub(name, "\\x([89A-F]%x)", function(hex) return string.char(tonumber(hex, 16)) end))
+end
+
 -- First name and surname as one name, the way chat events write it.
 function Names.Full(first, surname)
   if not Plain(first) then return nil end

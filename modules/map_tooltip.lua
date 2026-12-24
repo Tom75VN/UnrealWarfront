@@ -74,11 +74,13 @@ function Tooltip:AddLine(text, r, g, b, wrap)
   end
 end
 
-function Tooltip:AddDoubleLine(left, right, r, g, b, r2, g2, b2)
+-- `name`: the right side is a player's name, shown as it is.
+function Tooltip:AddDoubleLine(left, right, r, g, b, r2, g2, b2, name)
   local template = self.used == 0 and TITLE or BODY
   local row = Row(self)
   row.template, row.left, row.r, row.g, row.b = template, WF.L(tostring(left or "")), r or 1, g or 1, b or 1
-  row.right, row.r2, row.g2, row.b2 = WF.L(tostring(right or "")), r2 or 1, g2 or 1, b2 or 1
+  right = tostring(right or "")
+  row.right, row.r2, row.g2, row.b2 = name and right or WF.L(right), r2 or 1, g2 or 1, b2 or 1
 end
 
 function Tooltip:AddGap(height)

@@ -25,7 +25,7 @@ function Page:Describe(entry)
     WF.L("%s to %s", date("%Y-%m-%d %H:%M", entry.s), date("%Y-%m-%d %H:%M", entry.e)),
     WF.L("Duration: %d d %d h %d min", math.floor((entry.e - entry.s) / 86400),
       math.floor((entry.e - entry.s) / 3600) % 24, math.floor((entry.e - entry.s) / 60) % 60),
-    WF.L("Settlements held: Alliance %d / Horde %d", entry.a, entry.h),
+    WF.L("Strongholds held: Alliance %d / Horde %d", entry.a, entry.h),
     WF.L("Recorded captures: %d", entry.captures)
 end
 

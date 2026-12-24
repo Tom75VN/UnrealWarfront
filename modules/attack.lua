@@ -6,6 +6,7 @@ local Attack = {
   count = 0,
   out = {},
   addressedOut = {},
+  results = {},
   sent = 0,
   received = 0,
   lockAlerts = {},
@@ -63,6 +64,9 @@ local SLOT_OWNER = 3
 local SLOT_OTHER = 5
 local SLOT_SPREAD = 10
 local LOAD_WAIT = 20
+-- A result is sent once more, in case the first copy was lost: 0.3.0 does not
+-- know the orders of the zones added since, so it cannot resolve them (UW-0033).
+local RESULT_REPEAT = 2
 -- A battle result for an order that has not arrived yet on our clock.
 local EARLY_TOLERANCE = 30
 -- Catch-up, as scouting (rule R14, rule R13).
@@ -511,9 +515,11 @@ end
 function Attack:SendResult(r, st, now)
   local lock = WF.Garrison:LockLeft(st, now)
   local k = r.kills
-  return self:Send("AR", st.id .. "," .. st.gen .. "," .. st.ver .. "," .. st.epoch .. "," .. st.f .. ","
+  local body = st.id .. "," .. st.gen .. "," .. st.ver .. "," .. st.epoch .. "," .. st.f .. ","
     .. st.r .. "," .. st.m .. "," .. st.gold .. "," .. st.wood .. "," .. lock .. "," .. k.f .. "," .. k.r .. ","
-    .. k.m .. "," .. r.op .. "," .. r.owner, nil, true)
+    .. k.m .. "," .. r.op .. "," .. r.owner
+  if #self.results < MAX_RECORDS then self.results[#self.results + 1] = { at = now + RESULT_REPEAT, body = body } end
+  return self:Send("AR", body, nil, true)
 end
 
 -- Checks an attack toward targetId with army { f, r, m } from where the
@@ -542,7 +548,7 @@ function Attack:Check(targetId, army, now)
   local origin, why = WF.Army:DeparturePlace()
   if not origin then return nil, why end
   local target = self:Target(targetId)
-  if not target then return nil, "only an Outpost or a Settlement can be attacked" end
+  if not target then return nil, "only an Outpost or a Stronghold can be attacked" end
   local owner, generation = WF.Capture:TargetOwner(target.id, now)
   if not FACTIONS[owner or ""] or owner == fac then
     return nil, "only a place held by the enemy faction can be attacked"
@@ -551,7 +557,7 @@ function Attack:Check(targetId, army, now)
   -- when the order leaves, like the discovery, never on arrival (0098).
   if target.type == "SETTLEMENT" and WF.Front and WF.Front:HasRoutes()
       and not WF.Front:SiegeOpen(target.id, fac, now) then
-    return nil, "a Settlement can only be attacked during its siege"
+    return nil, "a Stronghold can only be attacked during its siege"
   end
   if not WF.Scout:Discovery(target.id, fac, now) then
     return nil, "scout it first: an attack needs an active discovery of the target"
@@ -564,6 +570,14 @@ function Attack:Check(targetId, army, now)
   local duration, held = WF.Scout:DepartureTravel(origin, target, fac)
   if not duration then return nil, "no travel data for this map" end
   return origin, target, duration, generation, held
+end
+
+-- True when no defender is known at the target: a battle there kills nobody.
+-- Only a warning, never a refusal: what is known may be behind, and defenders
+-- can still join during the march.
+function Attack:NoGarrisonKnown(id, now)
+  local view = WF.Garrison and WF.Garrison:View(id, now)
+  return view ~= nil and view.used == 0
 end
 
 -- Sends the player's army: its units leave the reserve at once and for good.
@@ -604,6 +618,8 @@ function Attack:Launch(targetId, army, op)
   self:SendOrder(r, now)
   Record("ATTACK_SENT", { target = f.target, origin = f.origin, op = f.op, gen = f.gen, dur = f.dur,
     f = f.f, r = f.r, m = f.m })
+  -- The units already left the saved reserve: the order is saved with them.
+  self:Save()
   return true, r
 end
 
@@ -621,12 +637,19 @@ function Attack:Command(text)
     self:PrintStatus()
     return false
   end
+  local confirmed = #words > 2 and string.lower(words[#words]) == "confirm"
+  if confirmed then words[#words] = nil end
   local id = string.upper(words[1])
   local army = {
     f = tonumber(words[2] or "0"), r = tonumber(words[3] or "0"), m = tonumber(words[4] or "0"),
   }
   if #words < 2 or #words > 4 or not army.f or not army.r or not army.m then
     Print("usage: /wf attack <POI id> <footmen> [riflemen] [mortars]")
+    return false
+  end
+  if not confirmed and self:Check(id, army) and self:NoGarrisonKnown(id) then
+    Print("No garrison known there: this army may be wasted. To send it anyway, type "
+      .. "/wf attack " .. table.concat(words, " ") .. " confirm")
     return false
   end
   local reserve = WF.Army and WF.Army:Reserve()
@@ -818,6 +841,33 @@ function Attack:ParseResult(parts)
   return f, kills, op
 end
 
+-- A garrison state that already holds the losses of battles due here, when
+-- their results were lost: they are done, never resolved a second time on what
+-- is left (UW-0034). st is our state before f is adopted.
+function Attack:SeeState(st, f, now)
+  if (f.lock or 0) <= 0 then return end
+  local list = self:Due(st.id, st.gen, now + EARLY_TOLERANCE)
+  local left, ver, seen = { f = st.f, r = st.r, m = st.m }, st.ver, {}
+  for index = 1, #list do
+    local r = list[index]
+    if r.fac ~= st.owner then
+      local kills = Attack.Resolve(r, left)
+      if kills.f + kills.r + kills.m > 0 then
+        ver = WF.Serial.NextCount(ver)
+        left.f, left.r, left.m = left.f - kills.f, left.r - kills.r, left.m - kills.m
+      end
+      seen[#seen + 1] = { r = r, kills = kills }
+      if ver == f.ver and ver ~= st.ver then
+        if left.f ~= f.f or left.r ~= f.r or left.m ~= f.m then return end
+        for place = 1, #seen do
+          self:Done(seen[place].r, seen[place].kills, Attack.LockFor(seen[place].r, seen[place].kills), now)
+        end
+        return
+      end
+    end
+  end
+end
+
 function Attack:OnResult(parts, sender, now)
   local f, kills, op = self:ParseResult(parts)
   if not f then return self:Reject(kills, sender) end
@@ -986,6 +1036,9 @@ function Attack:Tick(now)
     self.queryCheckAt = nil
     if not self.queryHeard and not self.queryRetried then self.queryRetried, self.queryAt = true, now end
   end
+  if self.results[1] and now >= self.results[1].at then
+    self:Send("AR", table.remove(self.results, 1).body, nil, true)
+  end
   if self.replyAt and now >= self.replyAt then self:Answer(now) end
   if #self.out > 0 and now >= (self.nextSendAt or 0) and QueueRoom() then
     local key = table.remove(self.out, 1)
@@ -1133,7 +1186,7 @@ function Attack:ResetCampaign()
     plan.reserve.overflow = plan.values.overflow
   end
   self.records, self.count = {}, 0
-  self.out, self.addressedOut = {}, {}
+  self.out, self.addressedOut, self.results = {}, {}, {}
   self.replyAt = nil
   if entry then entry.records = {} end
   self.dirty = nil
@@ -1268,7 +1321,7 @@ function Attack:PrintStatus()
     end
   else
     Print("send an army: /wf attack <POI id> <footmen> [riflemen] [mortars], from an allied place, to a"
-      .. " discovered enemy Outpost or Settlement")
+      .. " discovered enemy Outpost or Stronghold")
   end
   for key, r in pairs(self.records) do
     if r.owner ~= Me() and not r.done then

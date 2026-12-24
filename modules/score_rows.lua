@@ -171,19 +171,35 @@ local function Root()
   return root
 end
 
+-- True when row must replace old (nil = nothing held).
+local function Newer(row, old)
+  return not old or row.total > old.total or (row.total == old.total and row.body > old.body)
+end
+
+-- The saved keys, listed first: loading may rename some.
+local function Keys(saved)
+  local keys = {}
+  for key in pairs(saved) do keys[#keys + 1] = key end
+  return keys
+end
+
 local function Held()
   local root = Root()
   if not root then return nil end
   if held and heldKey == root.rows then return held, root end
   held, heldKey = {}, root.rows
   local me = Me()
-  for identity, saved in pairs(root.rows) do
-    local row = type(identity) == "string" and identity ~= me and type(saved) == "table" and SR.Parse(saved.b)
-    if row then
+  local keys = Keys(root.rows)
+  for index = 1, #keys do
+    local key = keys[index]
+    local saved = root.rows[key]
+    local identity = type(key) == "string" and WF.Names.Unescape(key) or nil
+    local row = identity and identity ~= me and type(saved) == "table" and SR.Parse(saved.b)
+    if not row or identity ~= key then root.rows[key] = nil end
+    if row and Newer(row, held[identity]) then
       row.char, row.seen = identity, type(saved.t) == "number" and saved.t or 0
       held[identity] = row
-    else
-      root.rows[identity] = nil
+      root.rows[identity] = { b = row.body, t = row.seen }
     end
   end
   SR.revision = SR.revision + 1
@@ -210,14 +226,20 @@ local function HeldGuilds()
   if heldGuilds and guildsKey == root.guilds then return heldGuilds, root end
   heldGuilds, guildsKey = {}, root.guilds
   local me = Me()
-  for id, saved in pairs(root.guilds) do
-    local identity, key = string.match(type(id) == "string" and id or "", "^([^\n]+)\n(%d+)$")
+  local keys = Keys(root.guilds)
+  for index = 1, #keys do
+    local old = keys[index]
+    local saved = root.guilds[old]
+    local identity, key = string.match(type(old) == "string" and old or "", "^([^\n]+)\n(%d+)$")
+    identity = identity and WF.Names.Unescape(identity) or nil
+    local id = identity and identity .. "\n" .. key
     local row = identity and identity ~= me and type(saved) == "table" and SR.ParseGuild(saved.b)
-    if row and GuildKey(row.name) == key then
+    if row and GuildKey(row.name) ~= key then row = nil end
+    if not row or id ~= old then root.guilds[old] = nil end
+    if row and Newer(row, heldGuilds[id]) then
       row.char, row.guild, row.seen = identity, key, type(saved.t) == "number" and saved.t or 0
       heldGuilds[id] = row
-    else
-      root.guilds[id] = nil
+      root.guilds[id] = { b = row.body, t = row.seen }
     end
   end
   SR.revision = SR.revision + 1
@@ -356,8 +378,10 @@ local function SendGuild(transport, now)
   if not body then return end
   local changed = body ~= SR.lastGuild
   if (changed and now - (SR.guildSent or -K.CHANGE_GAP) >= K.CHANGE_GAP) or now >= (SR.nextGuild or 0) then
-    if transport:SendGuildRow(body) then SR.sent = SR.sent + 1 end
-    SR.lastGuild, SR.guildSent, SR.nextGuild = body, now, now + K.REFRESH
+    local ok = transport:SendGuildRow(body)
+    if ok then SR.sent = SR.sent + 1 end
+    -- Refused (no channel yet, or a pause): asked again soon, not a refresh later.
+    SR.lastGuild, SR.guildSent, SR.nextGuild = body, now, now + (ok and K.REFRESH or K.CHANGE_GAP)
   end
 end
 
@@ -393,8 +417,10 @@ function SR:Tick(now)
   if not body then return end
   local changed = body ~= self.lastBody
   if (changed and now - (self.lastSent or -K.CHANGE_GAP) >= K.CHANGE_GAP) or now >= (self.nextSend or 0) then
-    if transport:SendScoreRow(body) then self.sent = self.sent + 1 end
-    self.lastBody, self.lastSent, self.nextSend, self.guildBody = body, now, now + K.REFRESH, body
+    local ok = transport:SendScoreRow(body)
+    if ok then self.sent = self.sent + 1 end
+    self.lastBody, self.lastSent, self.guildBody = body, now, body
+    self.nextSend = now + (ok and K.REFRESH or K.CHANGE_GAP)
   end
   if self.guildBody and transport:SendScoreRowGuild(self.guildBody) then self.guildBody = nil end
   SendGuild(transport, now)

@@ -111,6 +111,9 @@ local SENTENCES = {
   "no %s in your reserve (/wf recruit scout)",
   "this %s is not held by your faction",
   "reserve full: needs %s Unit Size, %s/%s used",
+  "Recruitment Capacity: %s/%s",
+  "Recruitment Capacity: %s/%s, full in %s",
+  "not enough Recruitment Capacity: needs %s, %s/%s left, enough in %s",
   "garrison full: needs %s Unit Size, %s/%s used",
   "not enough %s: you have %s",
   "the War Chest needs only %s more %s",
@@ -161,8 +164,14 @@ function Locale:Patterns()
   local patterns = {}
   for index, source in ipairs(SENTENCES) do
     local escaped = string.gsub(source, "([%^%$%(%)%.%[%]%*%+%-%?%%])", "%%%1")
+    -- Its longest fixed piece: a text without it cannot match.
+    local piece = ""
+    for part in string.gmatch(string.gsub(source, "%%s", "\1"), "[^\1]+") do
+      if string.len(part) > string.len(piece) then piece = part end
+    end
     patterns[index] = {
       source = source,
+      piece = piece,
       size = string.len((string.gsub(source, "%%s", ""))),
       match = "^" .. string.gsub(escaped, "%%%%s", "(.-)") .. "$",
     }
@@ -180,7 +189,7 @@ end
 function Locale:Sentence(text, catalog)
   for _, pattern in ipairs(self:Patterns()) do
     local replacement = catalog[pattern.source]
-    if replacement then
+    if replacement and string.find(text, pattern.piece, 1, true) then
       local found = { string.find(text, pattern.match) }
       if found[1] then
         local index = 2
@@ -194,23 +203,59 @@ function Locale:Sentence(text, catalog)
   return nil
 end
 
-local function TranslateFragments(text, sources, catalog, protected, start)
-  local sentence = Locale:Sentence(text, catalog)
-  if sentence then return sentence end
-  -- Search only original pieces: French "Le front" must not be translated again.
-  for index = start or 1, #sources do
-    local source = sources[index]
+-- The fragments `catalog` replaces inside a line, longest first.
+function Locale:Fragments(catalog, protected)
+  local known = self.fragments
+  if known and known.catalog == catalog and known.protected == protected then return known end
+  known = { catalog = catalog, protected = protected, to = {} }
+  for _, source in ipairs(self:Sources()) do
     local replacement = catalog[source]
     if not protected[source] and #source >= 4 and string.find(source, "%s")
       and replacement and replacement ~= source then
-      local first, last = string.find(text, source, 1, true)
-      if first then
-        return TranslateFragments(string.sub(text, 1, first - 1), sources, catalog, protected, index + 1)
-          .. replacement .. TranslateFragments(string.sub(text, last + 1), sources, catalog, protected, index)
-      end
+      known[#known + 1] = source
+      known.to[#known] = replacement
+    end
+  end
+  self.fragments = known
+  return known
+end
+
+local function TranslateFragments(text, fragments, catalog, start)
+  -- Every sentence and fragment has a letter: numbers and clocks end here.
+  if not string.find(text, "[A-Za-z]") then return text end
+  local sentence = Locale:Sentence(text, catalog)
+  if sentence then return sentence end
+  -- Search only original pieces: French "Le front" must not be translated again.
+  for index = start or 1, #fragments do
+    local first, last = string.find(text, fragments[index], 1, true)
+    if first then
+      return TranslateFragments(string.sub(text, 1, first - 1), fragments, catalog, index + 1)
+        .. fragments.to[index] .. TranslateFragments(string.sub(text, last + 1), fragments, catalog, index)
     end
   end
   return text
+end
+
+-- Built lines already translated: open windows and the capture banner ask for
+-- the same ones several times a second. Two generations of MEMO_SIZE lines, so
+-- a full one never sends the lines on screen back to the search at once.
+local MEMO_SIZE = 600
+local memo = { fresh = {}, old = {}, count = 0 }
+
+local function Remember(source, translated)
+  if memo.count >= MEMO_SIZE then memo.old, memo.fresh, memo.count = memo.fresh, {}, 0 end
+  memo.fresh[source] = translated
+  memo.count = memo.count + 1
+end
+
+local function Remembered(source, catalog)
+  if memo.catalog ~= catalog then memo = { catalog = catalog, fresh = {}, old = {}, count = 0 } end
+  local translated = memo.fresh[source]
+  if translated == nil then
+    translated = memo.old[source]
+    if translated ~= nil then Remember(source, translated) end
+  end
+  return translated
 end
 
 function Locale:ProtectedNames()
@@ -230,7 +275,8 @@ end
 function Locale:Register(language, catalog)
   if not SUPPORTED[language] or type(catalog) ~= "table" then return false end
   WF.Locales[language] = catalog
-  self.orderedSources = nil
+  self.orderedSources, self.fragments = nil, nil
+  memo.catalog = nil
   return true
 end
 
@@ -301,11 +347,17 @@ function Locale:Translate(source)
   -- player names, numbers and identifiers intact. Single words are exact-only
   -- so a character name such as "Wood" is never translated by accident.
   if catalog == english then return source end
+  local known = Remembered(source, catalog)
+  if known then return known end
   -- A line in one colour is read without its marks (no exact word there: a
   -- coloured character name stays as it is).
   local head, inner, foot = string.match(source, "^(|c%x%x%x%x%x%x%x%x)([^|]*)(|r)$")
-  if head then return head .. TranslateFragments(inner, self:Sources(), catalog, protected) .. foot end
-  return TranslateFragments(source, self:Sources(), catalog, protected)
+  if not string.find(inner or source, "[A-Za-z]") then return source end
+  local translated = TranslateFragments(inner or source, self:Fragments(catalog, protected), catalog)
+  if head then translated = head .. translated .. foot end
+  -- Not before the names it must leave alone are known.
+  if self.protectedNames then Remember(source, translated) end
+  return translated
 end
 
 function Locale:Text(source, ...)

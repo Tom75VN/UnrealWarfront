@@ -79,8 +79,7 @@ function Players.CleanName(name)
   name = string.gsub(name, "|h", "")
   name = string.gsub(name, "|c%x%x%x%x%x%x%x%x", "")
   name = string.gsub(name, "|r", "")
-  -- A chat author arrives with its non-ASCII bytes written \xNN
-  -- (p2ptest.lua ChannelLine); the member list and units give them plain.
+  -- Older versions wrote the non-ASCII bytes of a chat author as \xNN.
   if string.find(name, "\\x", 1, true) then
     if string.sub(name, -3) == "..." then return nil end -- cut: not a name
     name = string.gsub(name, "\\x(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)

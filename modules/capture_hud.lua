@@ -76,7 +76,7 @@ local BANNER_PIECE_X, BANNER_PIECE_Y = 12, 7
 local BANNER_PIECE_W, BANNER_PIECE_H = 487, 114
 local BANNER_CAP = 196
 local FLAGS = { A = "flag.alliance", H = "flag.horde", N = "flag.neutral" }
-local RESOURCE_FILLS = { gold = "fill.gold", wood = "fill.brown", food = "fill.green" }
+local RESOURCE_FILLS = { gold = "fill.gold", wood = "fill.brown", food = "fill.red" }
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -91,6 +91,12 @@ end
 
 local function AreaName(area)
   local name = tostring(area.label or area.id)
+  return WF.L and WF.L(name) or name
+end
+
+local function AreaZone(area)
+  local map = WF.Map
+  local name = tostring(map and map.FrontZoneName and map.FrontZoneName(area) or area.map)
   return WF.L and WF.L(name) or name
 end
 
@@ -915,7 +921,7 @@ function HUD:Update()
       percent = " - " .. WF.L(FactionName(view.challenger)) .. " " .. mathFloor(view.progress / 10) .. "%"
     end
     local mode = Capture:ModeText(view)
-    if mode == "Controlled by " .. FactionName(owner) then mode = "" end
+    if mode == "Controlled by " .. Capture.FACTION_NAMES[owner] then mode = "" end
     SetText(self.mode, WF.L(mode) .. percent)
     if self.countHIcon then
       SetText(self.info, "")
@@ -1176,14 +1182,14 @@ end
 local CAPTURE_TITLES = {
   OUTPOST = { "Outpost captured", "Outpost lost" },
   WAR_CAMP = { "War Camp captured", "War Camp lost" },
-  SETTLEMENT = { "Settlement captured", "Settlement lost" },
+  SETTLEMENT = { "Stronghold captured", "Stronghold lost" },
   CAPITAL = { "Capital captured", "Capital lost" },
 }
 
 function HUD:OnCaptureEvent(kind, id, side, previousOwner)
   local area = Capture:Capturable(id)
   if not area then return end
-  local where = AreaName(area) .. " (" .. tostring(area.map) .. ")"
+  local where = AreaName(area) .. " (" .. AreaZone(area) .. ")"
   if kind == "ALERT" then
     WF.Alerts:Push("captures", "The " .. FactionName(side) .. " is attacking " .. where .. "!",
       { kind = "attack", title = "Enemy capture at " .. AreaName(area) .. "!", side = side, sound = true })
@@ -1232,7 +1238,7 @@ function HUD:OnCloudCaptures(rows)
     if key and history:Has(key) then history:Redate(key, row.a) end
     if area and row.f ~= row.o and not history:Has(key) then
       local verb = row.f == "N" and " captured the neutral place " or " captured "
-      local text = "The " .. FactionName(row.o) .. verb .. AreaName(area) .. " (" .. tostring(area.map) .. ")."
+      local text = "The " .. FactionName(row.o) .. verb .. AreaName(area) .. " (" .. AreaZone(area) .. ")."
       local titles = CAPTURE_TITLES[area.type]
       local title = row.o == mine and (titles and titles[1] or "Territory captured")
         or row.f == mine and (titles and titles[2] or "Territory lost") or nil
@@ -1293,7 +1299,7 @@ function HUD:SweepMissed(now, force)
       if key and not history:Has(key) then
         local before = was and generation == was.generation + 1 and was.owner or nil
         local verb = before == "N" and " captured the neutral place " or " captured "
-        local text = "The " .. FactionName(entry.owner) .. verb .. AreaName(area) .. " (" .. tostring(area.map) .. ")."
+        local text = "The " .. FactionName(entry.owner) .. verb .. AreaName(area) .. " (" .. AreaZone(area) .. ")."
         history:Add("captures", text, entry.owner, "Missed capture", key, nil, true)
         added, last, lastSide = added + 1, text, entry.owner
       end

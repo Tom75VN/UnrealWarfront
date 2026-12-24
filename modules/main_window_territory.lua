@@ -142,7 +142,7 @@ function FRONT.NetworkTooltip(frame)
     GameTooltip:AddLine("No War Camps here.", 0.8, 0.8, 0.8)
   else
     GameTooltip:AddLine("Held camps speed travel here", 0.8, 0.8, 0.8)
-    GameTooltip:AddLine("and Outpost/Settlement captures.", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("and Outpost/Stronghold captures.", 0.8, 0.8, 0.8)
   end
   Window.LocalizeTooltip(GameTooltip)
   GameTooltip:Show()
@@ -332,7 +332,7 @@ function FRONT.StatTooltip(frame)
   if frame.kind == "travel" then
     GameTooltip:AddLine("Movement speed bonus for your scouts and armies heading to " .. name .. ".", 0.8, 0.8, 0.8, 1)
   else
-    GameTooltip:AddLine("Capture speed bonus at Outposts and Settlements in " .. name
+    GameTooltip:AddLine("Capture speed bonus at Outposts and Strongholds in " .. name
       .. " while your side outnumbers the enemy there.", 0.8, 0.8, 0.8, 1)
   end
   Window.LocalizeTooltip(GameTooltip)
@@ -1232,12 +1232,12 @@ function SyncDrawer:Update(now)
   end
   local talk = not capture or not capture.CanTalk or capture:CanTalk()
   Skin():Apply(self.sendDot, talk and "dot.green" or "dot.empty")
-  SetText(self.send, "You take part: " .. (talk and Paint("GOOD", "yes")
+  SetText(self.send, "You take part: " .. (talk and Paint("GOOD", WF.L("yes"))
     or Paint("BAD", tostring(capture.LockReason and capture:LockReason() or capture.LEVEL_REASON))))
   self:UpdateActivity(now)
   local pending = 0
   for code in pairs(catchup and catchup.pending or {}) do pending = pending + 1 end
-  FitText(self.catchup, "Map news: " .. (pending > 0 and Paint("GOLD", "updating")
+  FitText(self.catchup, "Map news: " .. (pending > 0 and Paint("GOLD", WF.L("updating"))
     or Paint("DIM", "up to date")), 168)
   local companion = WF.Companion
   local download = WF.CompanionDownload
@@ -1256,7 +1256,7 @@ function SyncDrawer:Update(now)
     if companion:Helping() then
       FitText(self.companion, "Companion: " .. Paint("GOOD", "in use"), room)
     elseif companion:ShownHint(now) then
-      FitText(self.companion, "Companion: " .. Paint("GOLD", "recommended") .. Paint("DIM", " (optional)"), room)
+      FitText(self.companion, "Companion: " .. Paint("GOLD", WF.L("recommended")) .. Paint("DIM", " (optional)"), room)
     else
       FitText(self.companion, "Companion: " .. Paint("DIM", "optional, not in use"), room)
     end

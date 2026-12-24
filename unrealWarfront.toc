@@ -9,7 +9,7 @@
 ## IconTexture: Interface\AddOns\unrealWarfront\media\Textures\UI\WarfrontMinimapIcon
 ## Author: Tom
 ## X-Copyright: (c) 2026 Tom. All rights reserved.
-## Version: 0.3.0
+## Version: 0.4.0
 ## SavedVariables: WarfrontDB, WarfrontJournal
 ## SavedVariablesPerCharacter: WarfrontImport
 ## OptionalDeps: unrealWarfront_Cloud

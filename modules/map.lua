@@ -119,7 +119,7 @@ Map.POI_ICON_HALF_COLUMNS = {
 -- First and end pixel column of the picture inside its cell, per atlas row,
 -- so a sideways fill starts and ends on the picture itself.
 Map.POI_ICON_ART_X = {
-  [0] = { 6, 67 }, [1] = { 7, 65 }, [2] = { 8, 63 }, [3] = { 1, 71 }, [4] = { 1, 70 }, [6] = { 1, 70 },
+  [0] = { 6, 67 }, [1] = { 7, 65 }, [2] = { 1, 70 }, [3] = { 1, 70 }, [4] = { 1, 70 }, [6] = { 1, 70 },
 }
 
 -- Texture path, coordinates (left, right, top, bottom) and pixel size of a
@@ -182,10 +182,10 @@ local function IconSize(poiType)
   local scale = preferences and preferences:Get("mapIconScale") or 1
   return POI_ICON_SIZE * scale * (POI_ICON_SCALE[poiType] or 1)
 end
--- Zoomed in, POI icons and their labels grow less than the map: their size
--- follows the zoom to `power` (0 = fixed on screen, 1 = grows with the map),
--- never below `min` of their unzoomed size. Map.iconZoom holds the factor.
-Map.ICON_ZOOM = { power = 0.6, min = 0.55 }
+-- Zoomed in (up to 14.1 times with unrealMap), icons grow on screen as
+-- zoom ^ power, at most `max` times: a fixed size looked too small there (user,
+-- 2026-12-22). Map.iconZoom holds that growth divided by the map's own zoom.
+Map.ICON_ZOOM = { power = 0.3, max = 1.8 }
 Map.iconZoom = 1
 -- Half-width of the icon hover square, as a share of the icon size (the art
 -- leaves a transparent margin, so the full 0.5 would catch empty corners).
@@ -875,8 +875,8 @@ end
 -- Also the anchor of travel distances (modules/scout.lua, decision 0050).
 Map.IconPosition = GetIconPosition
 
--- "level/capacity" of a resource POI (modules/stock.lua) and its fill share
--- in [0, 1], nil for other types.
+-- "level/capacity" of a resource POI (modules/stock.lua), its fill share in
+-- [0, 1] and its resource, nil for other types.
 local function StockText(area)
   local stock = WF.Stock
   if not stock or type(stock.View) ~= "function" then return nil end
@@ -885,16 +885,17 @@ local function StockText(area)
   local level, capacity = mathFloor(view.level), mathFloor(view.capacity)
   local share = 0
   if capacity > 0 then share = mathMax(0, mathMin(1, level / capacity)) end
-  return level .. "/" .. capacity, share
+  return level .. "/" .. capacity, share, view.resource
 end
 
--- Small stock bar under the label: a fill from red (empty) to green (full)
--- and a dark part for the rest. Local display only. Both pieces sit on the
--- label's own draw layer (OVERLAY), side by side, so the bar stacks like the
--- text above neighbouring icons and never needs two pieces to overlap.
+-- Small stock bar under the label: the relief fill of the resource, as in the
+-- main window, and a dark part for the rest. Local display only. Both pieces sit on the label's
+-- own draw layer (OVERLAY), side by side, so the bar stacks like the text
+-- above neighbouring icons and never needs two pieces to overlap.
+Map.STOCK_FILLS = { gold = "fill.gold", wood = "fill.brown", food = "fill.red" }
 local STOCK_BAR_TEXTURE = "Interface\\Buttons\\WHITE8X8"
 local STOCK_BAR_WIDTH = 30
-local STOCK_BAR_HEIGHT = 3
+local STOCK_BAR_HEIGHT = 5 -- the relief shows from this height
 
 local function HideStockBar(entry)
   if entry.stockBarBack then HideObject(entry.stockBarBack) end
@@ -949,16 +950,15 @@ end
 
 -- The map's zoom scales text as much as textures, so the stock number takes a
 -- smaller named Font (SetFont on a label that inherits a font does not resize
--- here). On screen it grows as zoom ^ power, at most `max` times, far less than
--- the icons; `smallest` is the lowest font size asked of the client.
-Map.STOCK_ZOOM = { size = 10, power = 0.25, max = 1.5, smallest = 2 }
+-- here). Whole sizes only, rounded up: on screen the number is never smaller
+-- than on the whole map, and less than twice as large.
+Map.STOCK_ZOOM = { size = 10 }
 Map.stockFonts = {}
 
 function Map.StockFontSize()
-  local zoom, config = Map.view.zoom, Map.STOCK_ZOOM
-  if zoom <= 1 then return config.size end
-  local size = config.size * math.min(config.max, zoom ^ config.power) / zoom
-  return mathMax(config.smallest, mathFloor(size + 0.5))
+  local zoom, size = Map.view.zoom, Map.STOCK_ZOOM.size
+  if zoom <= 1 then return size end
+  return mathMax(1, math.ceil(size / zoom))
 end
 
 function Map.StockFont(label, size)
@@ -999,7 +999,8 @@ local function SizeStockLabel(entry)
 end
 
 -- The bar keeps the proportions of the number above it.
-local function PlaceStockBar(entry, share)
+local function PlaceStockBar(entry, share, resource)
+  local piece = Map.STOCK_FILLS[resource] or Map.STOCK_FILLS.gold
   local scale = Map.StockFontSize() / Map.STOCK_ZOOM.size
   local width, height = STOCK_BAR_WIDTH * scale, STOCK_BAR_HEIGHT * scale
   if not entry.stockBarBack then
@@ -1031,7 +1032,9 @@ local function PlaceStockBar(entry, share)
     end
     if filled > 0 then
       fill:SetWidth(filled)
-      fill:SetVertexColor(1 - share, share, 0, 0.9)
+      if fill.WarfrontPiece ~= piece and WF.Skin and WF.Skin:Apply(fill, piece) then
+        fill.WarfrontPiece = piece
+      end
       fill:Show()
     else
       fill:Hide()
@@ -1091,9 +1094,9 @@ end
 -- Label under a resource POI icon (its stock); anchored once to the icon, its
 -- text is set only when it changes. Settlement levels live in the tooltip.
 local function PlaceStockLabel(entry, area)
-  local text, share
+  local text, share, resource
   if entry.iconShown then
-    text, share = StockText(area)
+    text, share, resource = StockText(area)
   end
   if not text then
     if entry.stockLabel then HideObject(entry.stockLabel) end
@@ -1123,7 +1126,7 @@ local function PlaceStockLabel(entry, area)
     end
     label:Show()
   end)
-  if share then PlaceStockBar(entry, share) else HideStockBar(entry) end
+  if share then PlaceStockBar(entry, share, resource) else HideStockBar(entry) end
   Map:ApplyLabelVisibility(entry)
 end
 
@@ -1183,7 +1186,7 @@ end
 -- whole map. Read before every layout.
 function Map:ApplyIconZoom()
   local zoom, config = self.view.zoom, self.ICON_ZOOM
-  self.iconZoom = zoom > 1 and mathMax(config.min, zoom ^ (config.power - 1)) or 1
+  self.iconZoom = zoom > 1 and mathMin(config.max, zoom ^ config.power) / zoom or 1
 end
 
 local function SetPatch(texture, left, right, top, bottom, frame, color, alpha, x, y, w, h)
@@ -1868,10 +1871,11 @@ function Map.PaintZoneSiege(entry, area)
     CAMPAIGN_SIEGE_CATAPULT_TEXTURE)
   if not catapult then return end
   pcall(function()
-    if entry.siegeIcon ~= catapult then
+    if entry.siegeIcon ~= catapult or catapult.WarfrontZoom ~= Map.iconZoom then
       entry.siegeIcon = catapult
+      catapult.WarfrontZoom = Map.iconZoom
       catapult:ClearAllPoints()
-      catapult:SetPoint("BOTTOMLEFT", entry.icon, "TOPRIGHT", -4, -4)
+      catapult:SetPoint("BOTTOMLEFT", entry.icon, "TOPRIGHT", -4 * Map.iconZoom, -4 * Map.iconZoom)
     end
     if not catapult.WarfrontFlip then catapult:SetTexCoord(0, 0.25, 0, 0.25) end
     catapult:SetWidth(Map.ZONE_SIEGE_SIZE * Map.iconZoom)
@@ -3253,7 +3257,7 @@ end
 Map.TYPE_NAMES = {
   WAR_CAMP = "War Camp",
   OUTPOST = "Outpost",
-  SETTLEMENT = "Settlement",
+  SETTLEMENT = "Stronghold",
   FOREST = "Forest",
   GOLD_MINE = "Gold Mine",
   FARM = "Farm",

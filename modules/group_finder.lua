@@ -32,7 +32,7 @@ GF.K = K
 -- their labels are translated by the page.
 GF.ACTIVITIES = {
   { code = "A", label = "Active Front objective" }, { code = "C", label = "Capture an Outpost" },
-  { code = "W", label = "Capture a War Camp" }, { code = "S", label = "Settlement siege" },
+  { code = "W", label = "Capture a War Camp" }, { code = "S", label = "Stronghold siege" },
   { code = "K", label = "Capital siege" }, { code = "F", label = "Defend our places" },
   { code = "G", label = "Gathering" }, { code = "E", label = "Gathering on enemy ground" },
   { code = "P", label = "World PvP" }, { code = "O", label = "Other" },
@@ -665,9 +665,10 @@ local function TickOwn(now)
   if not transport or type(transport.SendFinder) ~= "function" then return end
   if now >= (own.nextSend or 0) then
     local body = ListingBody(own)
-    transport:SendFinder(body, own.lid)
-    GF.sent = GF.sent + 1
-    own.lastSent, own.nextSend, own.guildBody = now, now + K.REFRESH, body
+    local ok = transport:SendFinder(body, own.lid)
+    if ok then GF.sent = GF.sent + 1 end
+    -- Refused (no channel yet, or a pause): asked again soon, not a refresh later.
+    own.lastSent, own.nextSend, own.guildBody = now, now + (ok and K.REFRESH or K.CHANGE_GAP), body
   end
   if own.guildBody and transport:SendFinderGuild(own.guildBody) then own.guildBody = nil end
 end

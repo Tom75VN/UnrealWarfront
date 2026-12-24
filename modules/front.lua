@@ -14,7 +14,8 @@ local GetServerTime = WF.Compat and WF.Compat.Global and WF.Compat.Global("GetSe
 --     copy known wins, as for scouts (decision 0050). FQ asks for it.
 --   * Closing is derived by every client: the node is no longer eligible (the
 --     front moved), or the deadline plus GRACE passed, which sets the linked
---     Outposts neutral at the next generation (Capture:Neutralize).
+--     Outposts neutral at the next generation (Capture:Neutralize). A client
+--     back from an absence first waits for the catch-up (decision UW-0029).
 --   * Capital siege (decision 0103 § 2): when the advancing faction holds
 --     every Settlement of its route, a 24-hour window opens on the route's
 --     capital, in the same window slot, so it travels and closes the same way.
@@ -48,9 +49,14 @@ local REPEAT_AFTER = 10
 local QUERY_DELAY, QUERY_GAP, QUERY_RETRY = 15, 60, 30
 local REPLY_MIN, REPLY_SPREAD, REPLY_MATCHES, REPLY_ANY = 0.5, 2.5, 2, 4
 local ADDRESSED_TARGETS = 2
+-- Decision UW-0029: after a login, a channel join or a long pause, a window
+-- whose time ran out waits this long for the catch-up before it expires here:
+-- the Settlement may have been captured while this client was away.
+local CATCHUP_HOLD = 120
 
 Front.WINDOW, Front.GRACE, Front.SOFT_AFTER = WINDOW, GRACE, SOFT_AFTER
 Front.CAPITAL_WINDOW = CAPITAL_WINDOW
+Front.CATCHUP_HOLD = CATCHUP_HOLD
 
 local function Now()
   local now = WF.Now and WF.Now() or 0
@@ -237,21 +243,6 @@ local function Node(self, id)
   return self.bySettlement and self.bySettlement[id] or self.byCapital and self.byCapital[id]
 end
 
--- The faction holding a zone's in-play Settlement of the running campaign
--- (decision 0117): "H" or "A"; nil for a neutral Settlement or a zone on no
--- route. Read by the gathering bonus on enemy-held ground.
-function Front:ZoneOwner(mapKey)
-  Build(self)
-  local node = self.byMap and type(mapKey) == "string" and self.byMap[mapKey]
-  if not node then return nil end
-  local id = node.route.nodes[node.index].id
-  local area = WF.Map and WF.Map.areas[id]
-  if not area or not area.enabled or not WF.Capture then return nil end
-  local owner = WF.Capture:GetOwner(id)
-  if SIDES[owner] then return owner end
-  return nil
-end
-
 function Front:IsCapital(id)
   Build(self)
   return self.byCapital ~= nil and self.byCapital[id] ~= nil
@@ -262,6 +253,11 @@ local function Length(rec)
   return rec.capital and CAPITAL_WINDOW or WINDOW
 end
 Front.Length = Length
+
+-- The deadline and its grace are over: the window only waits to be closed.
+local function Overdue(rec, now)
+  return now >= rec.start + Length(rec) + GRACE
+end
 
 -- No capital siege starts in the campaign's last day (decision 0103 § 2).
 function Front:CapitalAllowed(now)
@@ -675,12 +671,13 @@ function Front:Expire(rec, now)
   self.expired = self.expired + 1
 end
 
-function Front:Evaluate(now)
+-- live: called by a capture event seen as it happens.
+function Front:Evaluate(now, live)
   if not self:HasRoutes() then return end
   for r = 1, #self.routes do
     local route = self.routes[r]
     local rec = self.windows[route.id]
-    local closed = false
+    local closed, late = false, nil
     if rec then
       local eligible = self:CanBesiege(rec.node, rec.side, now)
       if not rec.seen and eligible and self:Ready(rec.node, rec.side, now) then
@@ -706,11 +703,20 @@ function Front:Evaluate(now)
           end
           Close(self, route, rec, reason, now)
           closed = rec.seen
+          -- Back from an absence (UW-0029): it may have ended long ago, so the
+          -- next start is not known here.
+          late = not live and now < (self.holdUntil or 0) or nil
         end
-      elseif now >= rec.start + Length(rec) + GRACE then
-        if rec.seen then self:Expire(rec, now) end
-        Close(self, route, rec, rec.seen and "expired" or "dropped", now)
-        closed = rec.seen
+      elseif Overdue(rec, now) then
+        -- Decision UW-0029: back from an absence, the owners known here may be
+        -- older than the siege's outcome, so nothing goes neutral yet.
+        if not rec.seen or now >= (self.holdUntil or 0) then
+          if rec.seen then self:Expire(rec, now) end
+          Close(self, route, rec, rec.seen and "expired" or "dropped", now)
+          closed = rec.seen
+          -- Closed well after the others: the next start is not known here.
+          late = now - (rec.start + Length(rec) + GRACE) > TIE_GAP or nil
+        end
       elseif not rec.seen and now - rec.learned > PENDING_TTL then
         Close(self, route, rec, "dropped", now)
       end
@@ -722,7 +728,7 @@ function Front:Evaluate(now)
       elseif closed then
         -- The window just closed and the next faction already holds its
         -- Outposts (decision 0098): every client opens it at this moment.
-        Create(self, route, node, side, now, now)
+        Create(self, route, node, side, now, now, late)
       else
         local key = node .. side
         local ready = self.ready[route.id]
@@ -744,7 +750,7 @@ function Front:OnCaptured(id, side, now)
   local area = WF.Map and WF.Map.areas[id]
   if not area then return end
   if area.type ~= "OUTPOST" then
-    self:Evaluate(now)
+    self:Evaluate(now, true)
     return
   end
   local node, settlement = OutpostNode(self, id)
@@ -802,6 +808,8 @@ function Front:Learn(id, side, elapsed, now)
   local route = node.route
   local start = now - elapsed
   local rec = self.windows[route.id]
+  -- A siege begun after the deadline of the one held here (UW-0029) follows it.
+  if rec and Overdue(rec, now) and start > rec.start + Length(rec) then rec = nil end
   if rec then
     if rec.node == id and rec.side == side then
       if rec.soft then
@@ -839,13 +847,13 @@ function Front:SeeReply(sender, matches)
   end
 end
 
--- Windows worth telling others: seen and not soft.
-local function Known(self)
+-- Windows worth telling others: seen, not soft and not over.
+local function Known(self, now)
   local list = {}
   if not self.routes then return list end
   for r = 1, #self.routes do
     local rec = self.windows[self.routes[r].id]
-    if rec and rec.seen and not rec.soft then list[#list + 1] = rec end
+    if rec and rec.seen and not rec.soft and not Overdue(rec, now) then list[#list + 1] = rec end
   end
   return list
 end
@@ -885,7 +893,7 @@ function Front:OnMessage(kind, parts, sender, now)
     return true
   elseif kind == "FQ" then
     if #parts ~= 1 or parts[1] ~= "*" then return self:Reject("bad FQ", sender) end
-    local known = Known(self)
+    local known = Known(self, now)
     local asker = WF.Capture and WF.Capture.addressedFrom
     if asker then
       local transport = WF.Transport
@@ -912,6 +920,7 @@ end
 -- Channel join (modules/p2ptest.lua): one request a little later.
 function Front:OnJoined(now)
   now = now or Now()
+  self.holdUntil = now + CATCHUP_HOLD
   if self.askedAt and now - self.askedAt < QUERY_GAP then return false end
   self.askedAt = now
   self.queryAt = now + QUERY_DELAY
@@ -960,6 +969,7 @@ end
 
 function Front:Load(now)
   self.loaded = true
+  self.holdUntil = now + CATCHUP_HOLD
   local store = Store()
   if not store then return end
   local wall = Epoch()
@@ -998,7 +1008,7 @@ function Front:Tick(now)
   end
   if self.replyAt and now >= self.replyAt then
     self.replyAt, self.replyAny, self.replyMatch = nil, nil, nil
-    local known = Known(self)
+    local known = Known(self, now)
     for index = 1, #known do
       -- Replaceable answers, rebuilt now so the elapsed time is current.
       if WF.Capture:Send("FW", Body(known[index], now, true), "FW," .. known[index].node) then

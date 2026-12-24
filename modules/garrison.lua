@@ -62,7 +62,7 @@ local RESULTS = {
 }
 -- Attackers inside a held Settlement that block unit pledges during its siege.
 local SIEGE_ATTACKERS = 2
-local PLACE_NAMES = { OUTPOST = "Outpost", SETTLEMENT = "Settlement" }
+local PLACE_NAMES = { OUTPOST = "Outpost", SETTLEMENT = "Stronghold" }
 
 Garrison.OUTPOST_CAPACITY = OUTPOST_CAPACITY
 Garrison.SETTLEMENT_CAPACITY = SETTLEMENT_CAPACITY
@@ -572,6 +572,7 @@ function Garrison:OnStateMessage(sender, f, now)
     -- The larger state wins for everyone, keeper included (rules R5, R6); a
     -- state learned from a relay is never relayed again (rule R14).
     if Beats(f, st) then
+      if WF.Attack then WF.Attack:SeeState(st, f, now) end
       Adopt(st, f, now)
       self.dirty = true
       if st.authority and st.authority == Me() then
@@ -593,6 +594,7 @@ function Garrison:OnStateMessage(sender, f, now)
   local me = Me()
   local later = Beats(st, f)
   if Beats(f, st) then
+    if WF.Attack then WF.Attack:SeeState(st, f, now) end
     Adopt(st, f, now)
     self.dirty = true
   end
@@ -654,6 +656,7 @@ function Garrison:OfferBattle(sender, f, now, trusted)
   if f.gen > st.gen then return self:Reject("unobserved garrison generation", sender) end
   st.seenAt = now
   if Beats(f, st) then
+    if WF.Attack then WF.Attack:SeeState(st, f, now) end
     Adopt(st, f, now)
     self.dirty = true
     if st.authority and st.authority == Me() then
@@ -715,7 +718,7 @@ end
 -- Why the local player cannot pledge here right now, or nil. Amounts are
 -- checked by Check.
 function Garrison:Closed(area, now)
-  if not area then return "go inside an Outpost or Settlement of your faction" end
+  if not area then return "go inside an Outpost or Stronghold of your faction" end
   local capture = WF.Capture
   local faction = capture:MyFaction()
   if not faction or not Me() then return "faction unknown" end
@@ -727,7 +730,7 @@ function Garrison:Closed(area, now)
   local st = self:GetState(area.id)
   if st.owner ~= faction then
     if area.type == "SETTLEMENT" and st.owner == "N" then
-      return "nobody holds this Settlement yet: capture it first"
+      return "nobody holds this Stronghold yet: capture it first"
     end
     return "this " .. PLACE_NAMES[area.type] .. " is not held by your faction"
   end
@@ -767,7 +770,7 @@ function Garrison:Check(kind, count, now)
   if closed then return nil, closed end
   local st = self:GetState(area.id)
   if CHEST_KINDS[kind] then
-    if area.type ~= "SETTLEMENT" then return nil, "only Settlements have a War Chest" end
+    if area.type ~= "SETTLEMENT" then return nil, "only Strongholds have a War Chest" end
     if self:ContestedFor(area, false, now) then return nil, "an enemy capture is in progress" end
     if wallet[kind] < count then return nil, "not enough " .. kind .. ": you have " .. wallet[kind] end
     local cap = kind == "gold" and LEVEL_GOLD[3] or LEVEL_WOOD[3]
@@ -825,8 +828,9 @@ function Garrison:Refund(p, reserve, reason)
   local name = self:Name(p.kind, p.owner)
   if CHEST_KINDS[p.kind] then
     if WF.Economy then WF.Economy:Add(p.kind, p.count) end
-  else
-    reserve[p.kind] = reserve[p.kind] + p.count
+  elseif WF.Army:Refund(p.kind, p.count) > 0 then
+    -- Units recruited since the pledge took their room: the rest waits for it.
+    Print("Some units wait to join your reserve until there is room for them.")
   end
   self:Finish(p, false, "Pledge of " .. p.count .. " " .. name .. " returned: " .. reason)
 end
@@ -856,6 +860,8 @@ function Garrison:Pledge(kind, count, op)
       return false, RESULTS[result]
     end
     self:Finish(p, true, "Pledged " .. count .. " " .. self:Name(kind, st.owner) .. " to " .. st.id)
+    -- They already left the saved reserve or wallet: the garrison is saved with them.
+    self:Save()
     return true, "pledged"
   end
   reserve.pending = p
@@ -1164,7 +1170,7 @@ function Garrison:PrintStatus()
   local current = WF.Presence and WF.Presence.current
   local view = current and self:View(current.id)
   if not view then
-    Print("not in an Outpost or Settlement")
+    Print("not in an Outpost or Stronghold")
     return
   end
   local text = view.id .. " garrison " .. view.used .. "/" .. view.capacity .. " Unit Size:"

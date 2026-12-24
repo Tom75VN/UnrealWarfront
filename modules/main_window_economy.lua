@@ -78,7 +78,7 @@ function Resources:Build()
   panel = NewPanel(self, "Gathering", 0, -70, CONTENT_WIDTH, 70)
   self.gatherIcon = Skin():Icon(panel, nil, 40, 40)
   Place(self.gatherIcon, panel, 10, -24)
-  self.gatherName = NewText(panel, "GameFontHighlight", 14, -26, 290)
+  self.gatherName = NewText(panel, "GameFontHighlight", 14, -26, 252)
   self.gatherStock = NewText(panel, "GameFontHighlight", 310, -26, 120)
   self.gatherState = NewText(panel, "GameFontHighlightSmall", 430, -27, 166, "RIGHT")
   self.gatherHint = NewText(panel, "GameFontHighlightSmall", 58, -46, CONTENT_WIDTH - 70)
@@ -153,7 +153,7 @@ function Resources:Update(now)
     SetText(self.gatherStock, "Stock: " .. hud.resource.level .. " / " .. hud.resource.capacity)
     if hud.status == "IN" then
       SetText(self.gatherState, Paint("GOOD", WF.L("Gathering %s %s every %s s", stock.GATHER_AMOUNT,
-        WF.L(hud.resource.resource), stock.GATHER_TICK) .. (hud.plunder and WF.L(" (+30% enemy land)") or "")))
+        WF.L(hud.resource.resource), stock.GATHER_TICK)))
     else
       SetText(self.gatherState, Paint("BAD", "Not gathering: " .. tostring(hud.reason or WF.L("checking"))))
     end
@@ -182,7 +182,7 @@ function Resources:Update(now)
     if not view.known then
       SetText(row.state, Paint("DIM", "not observed"))
     elseif view.level >= view.capacity then
-      SetText(row.state, Paint("GOOD", "Full"))
+      SetText(row.state, Paint("GOOD", WF.L("Full")))
     else
       SetText(row.state, "")
     end
@@ -251,8 +251,8 @@ function Army:Build()
   if mobile then
     mobile.OnWidth(panel, function(width)
       local extra = width - CONTENT_WIDTH
-      Kit.SetRoom(self.place, 208 + extra)
-      Place(self.wallet[1].icon, self.reservePanel, self.WALLET_X + extra, -35)
+      self.walletLeft = self.WALLET_X + extra
+      Place(self.wallet[1].icon, self.reservePanel, self.walletLeft, -35)
     end)
   end
   ArmySwitch(self, panel)
@@ -334,7 +334,7 @@ function Army:Update(now)
     SetText(self.size, "")
     return
   end
-  SetText(self.reservePanel.note, "")
+  SetText(self.reservePanel.note, army:RecruitmentText())
   local used = army:Used(reserve)
   SetText(self.size, "Unit Size: " .. used .. " / " .. army.RESERVE_CAPACITY
     .. (used >= army.RESERVE_CAPACITY and Paint("BAD", " full") or ""))
@@ -343,12 +343,12 @@ function Army:Update(now)
   Show(self.placeIcon, area ~= nil)
   local textX = area and 264 or 226
   Place(self.place, self.reservePanel, textX, -44, "LEFT")
-  Kit.SetRoom(self.place, self.WALLET_X - 4 - textX)
+  Kit.SetRoom(self.place, (self.walletLeft or self.WALLET_X) - 4 - textX)
   if area then
     Window.SetPoiIcon(self.placeIcon, area, faction)
     SetText(self.place, Paint("GOOD", "Recruitment open: " .. AreaName(area)))
   elseif string.find(tostring(where), "^go inside") then
-    SetText(self.place, Paint("BAD", "Recruitment unavailable: enter a friendly Settlement"))
+    SetText(self.place, Paint("BAD", "Recruitment unavailable: enter a friendly Stronghold"))
   else
     SetText(self.place, Paint("BAD", "Recruitment closed: " .. tostring(where)))
   end

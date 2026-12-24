@@ -1257,7 +1257,10 @@ local function ChannelLine(text, author, baseName)
     return nil, nil, "other channel"
   end
   if type(author) ~= "string" or IsSecret(author) or author == "" then return nil, nil, "no author" end
-  return text, WF.Sanitize(author, 100)
+  -- The name keeps its own bytes: an escaped copy would be a second identity
+  -- for a non-Latin name, beside the one units, guild and saved data give.
+  if #author > 100 or string.find(author, "[%z\1-\31\127]") then return nil, nil, "bad author" end
+  return text, author
 end
 
 P2P.ChannelLine = ChannelLine
@@ -1825,11 +1828,11 @@ local function PrintHelp()
   WF.Print("/wf settings (open the settings)")
   WF.Print("/wf paste (paste cloud data)")
   WF.Print("/wf army (reserve, unit costs and whether you can recruit here)")
-  WF.Print("/wf recruit <unit> [count] (in your capital, or a Settlement or War Camp held by your faction; footman, rifleman, mortar, scout)")
+  WF.Print("/wf recruit <unit> [count] (in your capital, or a Stronghold or War Camp held by your faction; footman, rifleman, mortar, scout)")
   WF.Print("/wf res (your resources, and the stock of the Gold Mine, Forest or Farm you stand in)")
-  WF.Print("/wf garrison (garrison, Settlement level and War Chest of the place you stand in)")
-  WF.Print("/wf pledge <unit|gold|wood> [count] confirm (irreversible gift to the garrison or Settlement War Chest)")
-  WF.Print("/wf scout [POI id] (scouting status and targets, or send your scout to an enemy Outpost or Settlement)")
+  WF.Print("/wf garrison (garrison, Stronghold level and War Chest of the place you stand in)")
+  WF.Print("/wf pledge <unit|gold|wood> [count] confirm (irreversible gift to the garrison or Stronghold War Chest)")
+  WF.Print("/wf scout [POI id] (scouting status and targets, or send your scout to an enemy Outpost or Stronghold)")
   WF.Print("/wf attack [POI id footmen riflemen mortars] (armies and battles, or send an army to a discovered enemy place)")
 end
 

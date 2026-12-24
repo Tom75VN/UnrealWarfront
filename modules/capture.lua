@@ -481,12 +481,19 @@ function Capture:Capturable(id)
 end
 
 -- Objectives linked to a Settlement (decision 0091): every enabled OUTPOST of
--- its map, sorted by id.
+-- its map, sorted by id. Asked several times a second, so each list is kept
+-- until the catalogue changes (Map.revision): callers only read it.
 function Capture:LinkedObjectives(id)
   local links = {}
   local map = WF.Map
   local settlement = map and map.areas[id]
   if not settlement or settlement.type ~= "SETTLEMENT" then return links end
+  local revision, kept = map.revision, self.linkedObjectives
+  if not revision or not kept or kept.areas ~= map.areas or kept.revision ~= revision then
+    kept = { areas = map.areas, revision = revision, lists = {} }
+    self.linkedObjectives = kept
+  end
+  if kept.lists[id] then return kept.lists[id] end
   for other, area in pairs(map.areas) do
     if type(area) == "table" and area.enabled and area.map == settlement.map
         and area.type == "OUTPOST" then
@@ -494,6 +501,7 @@ function Capture:LinkedObjectives(id)
     end
   end
   table.sort(links)
+  kept.lists[id] = links
   return links
 end
 
@@ -911,6 +919,12 @@ function Capture:LoadOwners()
       st.challenger, st.progress = "-", 0
       st.mode, st.dir = "R", "-"
     end
+  end
+  -- A capital has its bar only while its siege window is known (Capture:Outpost).
+  local front = WF.Front
+  if front and not front.loaded and front.Load and front:HasRoutes() then
+    local ok, err = pcall(front.Load, front, Now())
+    if not ok and WF.RecordError then WF.RecordError("front load", err) end
   end
   self:RestoreProgress(bucket)
   self:PromoteCloud(Now())
@@ -1588,7 +1602,18 @@ end
 -- side's push (slowed[side] = true). Candidates: arena players, or players
 -- with an unknown layer when no arena player is present, or everybody when
 -- neither is. Returns nH, nA, candidates, arena, slowed.
+local NOBODY = {} -- Never written: the answer for an empty POI.
+
 function Capture:ArenaCount(id, now, given)
+  -- Most known POIs are empty and asked four times a second (Capture:Maintain):
+  -- the same answer as below, without a table built for each.
+  local empty = self.presence[id]
+  if empty and self.states[id] and next(empty.entries) == nil then
+    local kept = self.arenas and self.arenas[id]
+    if kept then kept.key, kept.pending = nil, nil end
+    if given then return 0, 0, NOBODY, given, NOBODY end
+    return 0, 0, NOBODY, nil, nil
+  end
   local nH, nA, candidates = self:Count(id, now)
   local st, list = self.states[id], self.presence[id]
   if not st or not list then return nH, nA, candidates, nil, nil end

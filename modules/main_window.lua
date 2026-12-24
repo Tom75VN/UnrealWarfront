@@ -140,7 +140,7 @@ local function AreaName(area)
 end
 
 local function AreaZone(area)
-  local name = tostring(area.map or "")
+  local name = tostring(WF.Map.FrontZoneName(area) or "")
   return Paint("DIM", WF.L and WF.L(name) or name)
 end
 
@@ -864,7 +864,7 @@ local function ArmySwitch(page, panel)
   Place(army, page.frame, 12, -ArmyTab.TOP)
   Place(garrison, page.frame, 12 + army:GetWidth() + 2, -ArmyTab.TOP)
   garrison.disabledTip = DisabledTip(garrison, "Garrison unavailable",
-    "Visit an Outpost or Settlement to manage its garrison.")
+    "Visit an Outpost or Stronghold to manage its garrison.")
   page.switch = { army = army, garrison = garrison }
   ArmyTab.Paint(army)
   ArmyTab.Paint(garrison)

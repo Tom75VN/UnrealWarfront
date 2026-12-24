@@ -16,10 +16,13 @@ WF.Stock = Stock
 -- V1 balance sheet (decision 0047, tools/balance_sim.py BALANCE).
 local GATHER_TICK = 6 -- the sheet says 10 s
 local GATHER_AMOUNT = 5
--- What one gatherer takes off a shared stock per minute (decision UW-0024). All
--- clients compute stocks with it: it stays apart from the pace a player is paid,
--- and changing it needs a new channel level.
-local DRAIN_PER_MINUTE = 30
+-- What one gatherer takes off a shared stock per minute: what the player is paid
+-- (decision UW-0026). A stock whose state comes from a build up to OLD_DRAIN_LAST
+-- is followed at that build's own pace, so every client shows its authority's
+-- stock. Changing the pace again needs one more such step.
+local DRAIN_PER_MINUTE = GATHER_AMOUNT * 60 / GATHER_TICK
+local OLD_DRAIN_PER_MINUTE = 30
+local OLD_DRAIN_LAST = "0.3.0"
 local TYPES = {
   GOLD_MINE = { capacity = 320, regen = 9, resource = "gold", name = "Gold" },
   FARM = { capacity = 320, regen = 9, resource = "food", name = "Food" },
@@ -44,8 +47,6 @@ local SYNC_QUERY = "STOCK"
 local SYNC_JOIN_GAP = 12
 local SYNC_INTERVAL = 8
 local SYNC_REPLY_GAP = 3
--- Gathering bonus on enemy-held ground (decision 0117): +30 %, in tenths.
-local PLUNDER_TENTHS = 3
 
 Stock.TYPES = TYPES
 Stock.GATHER_TICK = GATHER_TICK
@@ -119,10 +120,24 @@ function Stock:GetState(id)
   return st
 end
 
--- stock(t) = clamp(stock + (regen - DRAIN_PER_MINUTE x n) x elapsed / 60): every client
--- extrapolates the last accepted state the same way.
+-- True when a line of this addon version counts the stock the old way.
+local function OldDrain(version)
+  local order = version and WF.Version and WF.Version.Compare(version, OLD_DRAIN_LAST)
+  return order ~= nil and order <= 0
+end
+
+-- Units per minute. A gathered stock refills only once nobody gathers, so each +5
+-- paid is 5 less in the stock; an old authority still refills it meanwhile.
+local function Rate(st, info)
+  if st.n <= 0 then return info.regen end
+  if st.oldDrain then return info.regen - OLD_DRAIN_PER_MINUTE * st.n end
+  return -DRAIN_PER_MINUTE * st.n
+end
+
+-- stock(t) = clamp(stock + Rate x elapsed / 60): every client extrapolates the
+-- last accepted state at its authority's pace.
 function Stock.Level(st, info, now)
-  local rate = info.regen - DRAIN_PER_MINUTE * st.n
+  local rate = Rate(st, info)
   -- Whole units only, rounded toward zero: re-anchoring every 30 s then never
   -- drains more than the gatherers took.
   local delta = rate * math.max(0, now - st.at) / 60
@@ -136,7 +151,7 @@ end
 -- Moves the anchor to now, whole units only; the fraction of the unit under way
 -- stays in st.at, so re-anchoring every 30 s neither adds nor loses resources.
 local function Anchor(st, info, now)
-  local rate = info.regen - DRAIN_PER_MINUTE * st.n
+  local rate = Rate(st, info)
   local delta = rate * math.max(0, now - st.at) / 60
   local whole
   if delta < 0 then whole = -Floor(-delta) else whole = Floor(delta) end
@@ -214,6 +229,7 @@ end
 function Stock:TakeOver(id, now)
   local st, info = self.states[id], self:Info(id)
   Anchor(st, info, now)
+  st.oldDrain = nil -- From now on this client counts it.
   st.epoch = WF.Serial.Next(st.epoch)
   st.seq = 0
   st.authority = Me()
@@ -379,7 +395,8 @@ function Stock:CheckPlausible(st, f, now)
   if f.stock > st.stock + info.regen * elapsed / 60 + PLAUSIBILITY_SLACK then
     return false, "implausible stock rise"
   end
-  if f.stock < st.stock - DRAIN_PER_MINUTE * MAX_GATHERERS * elapsed / 60 - PLAUSIBILITY_SLACK then
+  local drain = f.oldDrain and OLD_DRAIN_PER_MINUTE or DRAIN_PER_MINUTE
+  if f.stock < st.stock - drain * MAX_GATHERERS * elapsed / 60 - PLAUSIBILITY_SLACK then
     return false, "implausible stock drop"
   end
   return true
@@ -425,6 +442,7 @@ function Stock:OnStateMessage(sender, f, now)
       end
     end
     st.stock, st.n, st.epoch, st.seq = f.stock, f.n, f.epoch, f.seq
+    st.oldDrain = f.oldDrain
     st.at = now - f.age
     st.lastStateAt = st.at
     st.known, st.provisional, st.restored = true, true, nil
@@ -440,6 +458,7 @@ function Stock:OnStateMessage(sender, f, now)
     Record("STOCK_SYNC_RECEIVE", { id = id, epoch = f.epoch, seq = f.seq })
   end
   st.stock, st.n, st.epoch, st.seq = f.stock, f.n, f.epoch, f.seq
+  st.oldDrain = f.oldDrain
   st.at = now
   st.lastStateAt = now
   st.known, st.provisional, st.restored = true, nil, nil
@@ -460,6 +479,7 @@ function Stock:OnMessage(kind, parts, sender, now)
   if kind == "X" then
     local f, err = self:ParseState(parts)
     if not f then return self:Reject(err, sender) end
+    f.oldDrain = OldDrain(WF.Capture.lineVersion) or nil
     return self:OnStateMessage(sender, f, now)
   end
   if kind == "Q" and id == SYNC_QUERY then
@@ -546,35 +566,8 @@ function Stock:Gather(now)
   local amount = math.min(GATHER_AMOUNT, level)
   if amount <= 0 then return end
   local added = WF.Economy:Add(info.resource, amount)
-  if added > 0 and self:PlunderApplies(here.id) then
-    local extra = self:Plunder(info.resource, added)
-    if extra > 0 then added = added + WF.Economy:Add(info.resource, extra) end
-  end
   here.gathered = (here.gathered or 0) + added
   if added > 0 and WF.ScoreFloat then pcall(WF.ScoreFloat.Gathered, WF.ScoreFloat, info.resource, added) end
-end
-
--- Decision 0117: a zone held by the other faction gives +30 % on each tick.
--- Never taken from the shared stock, so the stock state and its messages are
--- unchanged.
-function Stock:PlunderApplies(id)
-  local area = self:Resource(id)
-  local front, capture = WF.Front, WF.Capture
-  if not area or not front or not capture or type(front.ZoneOwner) ~= "function" then return false end
-  local faction = capture:MyFaction()
-  local owner = front:ZoneOwner(area.map)
-  return faction ~= nil and owner ~= nil and owner ~= faction
-end
-
--- Exact over time with whole units: the fraction stays in memory, in tenths,
--- one remainder per resource, and is paid once it makes a whole unit. Never
--- saved; a /reload loses less than one unit.
-function Stock:Plunder(resource, amount)
-  self.plunder = self.plunder or {}
-  local rest = (self.plunder[resource] or 0) + amount * PLUNDER_TENTHS
-  local extra = math.floor(rest / 10)
-  self.plunder[resource] = rest - extra * 10
-  return extra
 end
 
 function Stock:Enter(id, now)
@@ -735,7 +728,6 @@ function Stock:GetHud(now)
   local cap = WF.Economy and WF.Economy.CAPS[view.resource] or 0
   return {
     id = here.id, area = area, resource = view, status = here.status, reason = here.reason,
-    plunder = self:PlunderApplies(here.id),
     owned = WF.Economy and WF.Economy:Get(view.resource) or 0, cap = cap,
   }
 end

@@ -307,7 +307,7 @@ function Garrison:Update(now)
   local view = garrison and area and garrison:View(area.id, now)
   if not view then
     SetText(self.header.title, "Garrison")
-    SetText(self.owner, Paint("DIM", "Stand in an Outpost or a Settlement to see its garrison"))
+    SetText(self.owner, Paint("DIM", "Stand in an Outpost or a Stronghold to see its garrison"))
     return
   end
   local mine = MyFaction()
@@ -404,7 +404,7 @@ function Garrison:Update(now)
   if not frozen and WF.Garrison and WF.Garrison.SiegePressure and view.owner then
     frozen = WF.Garrison:SiegePressure(view.id, view.owner, now)
   end
-  SetText(self.reinforce, "Reinforcements: " .. (frozen and Paint("BAD", "blocked") or Paint("GOOD", "open")))
+  SetText(self.reinforce, "Reinforcements: " .. (frozen and Paint("BAD", WF.L("blocked")) or Paint("GOOD", WF.L("allowed"))))
   SetText(self.reinforceWhy, frozen and Paint("BAD", frozen) or "")
 
   local closed = garrison:Closed(view.area, now)
@@ -462,7 +462,7 @@ function Garrison:Update(now)
     index = index + 1
   end
   if not view.settlement then
-    SetText(self.nextLevel, Paint("DIM", "Only Settlements take gold and wood, to reach levels 2 and 3."))
+    SetText(self.nextLevel, Paint("DIM", "Only Strongholds take gold and wood, to reach levels 2 and 3."))
   elseif view.nextGold then
     SetText(self.nextLevel, Paint("DIM", "Level " .. (view.level + 1) .. " once both are reached: garrison capacity "
       .. view.nextCapacity))
@@ -560,9 +560,9 @@ function AttackHeader.Build(builder, inset, gap, OnWidth)
     count = count,
     bar = bar,
     origin = Card(0, "attack.origin", "icon.warning", "Choose starting point", "Starting point",
-      "Leave from inside your capital, a friendly\nOutpost, or a Settlement.", 1, 0.86, 0.34),
+      "Leave from inside your capital, a friendly\nOutpost, or a Stronghold.", 1, 0.86, 0.34),
     target = Card(1, "attack.target", "attack.info", "Select a target below", "Your target",
-      "Pick an enemy target in Enemy Targets.\nSee Settlement Sieges for siege status.", 0.84, 0.94, 1),
+      "Pick an enemy target in Enemy Targets.\nSee Stronghold Sieges for siege status.", 0.84, 0.94, 1),
   }
 end
 
@@ -918,7 +918,7 @@ function War:Build()
   self.threatList = {}
   self.threatPool = {}
 
-  local sieges = NewPanel(self, "Settlement Sieges", 0, -siegesTop, CONTENT_WIDTH, siegesHeight)
+  local sieges = NewPanel(self, "Stronghold Sieges", 0, -siegesTop, CONTENT_WIDTH, siegesHeight)
   SiegeRow.RegisterArt()
   self.sieges = NewList(sieges, 1, siegeRowHeight, -rowsTop, function(row) SiegeRow.Build(row, OnWidth) end)
   self.siegeIds = {}
@@ -1007,8 +1007,11 @@ function War:Update(now)
   SetText(self.travel, duration and ("Travel: " .. Duration(duration)) or Paint("DIM", "Travel: -"))
   Show(self.actions, not Window.launch)
   Show(self.confirm, Window.launch)
+  local undefended = target and attack:NoGarrisonKnown(target.id, now)
   if Window.launch then
-    SetText(self.confirmText, Paint("GOLD", "Send " .. attack.Composition(army, faction) .. "? The units never come back."))
+    SetText(self.confirmText, undefended
+      and Paint("BAD", "No garrison known there: this army may be wasted. Send anyway?")
+      or Paint("GOLD", "Send " .. attack.Composition(army, faction) .. "? The units never come back."))
   end
   local ready, reason = false, "pick a target first"
   if target then ready, reason = attack:Check(target.id, army, now) end
@@ -1020,7 +1023,7 @@ function War:Update(now)
   end
   SetText(self.actionTarget, WF.L("Target: ") .. Paint(target and "WHITE" or "N",
     target and AreaName(target) or WF.L("None selected")), true)
-  SetText(self.reason, target and Paint("BAD", ready and "The units never come back"
+  SetText(self.reason, target and Paint("BAD", ready and (undefended and "No garrison known there" or "The units never come back")
     or "Cannot send: " .. tostring(reason)) or "")
   SetSendButton(self, not not ready)
 
@@ -1118,7 +1121,7 @@ function War:Update(now)
     SetText(row.owner, FactionText(owner))
     SiegeRow.SetChecks(row, capture:SiegeChecklist(id, faction, now))
   end)
-  SetText(self.sieges.empty, count == 0 and Paint("N", front and "None known" or "Your faction holds every Settlement.") or "")
+  SetText(self.sieges.empty, count == 0 and Paint("N", front and "None known" or "Your faction holds every Stronghold.") or "")
 end
 
 function War:Summary()

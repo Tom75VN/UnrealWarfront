@@ -87,12 +87,19 @@ end
 
 local function AddFactionLine(tooltip, left, code, suffix)
   local label = FACTION_LABELS[code] or FACTION_LABELS.N
-  tooltip:AddDoubleLine(left, label[1] .. (suffix or ""), 0.8, 0.8, 0.8,
+  tooltip:AddDoubleLine(left, WF.L(label[1]) .. (suffix or ""), 0.8, 0.8, 0.8,
     label[2], label[3], label[4])
 end
 
 local function MapTooltip()
   return WF.MapTooltip
+end
+
+-- Another addon may end a place's tooltip with lines of its own:
+-- callback(tooltip, area), before the tooltip is shown. One per name.
+function Map:AddTooltipSection(name, callback)
+  self.tooltipSections = self.tooltipSections or {}
+  self.tooltipSections[name] = callback
 end
 
 local function ShowAreaTooltip(canvas, area)
@@ -166,7 +173,7 @@ local function ShowAreaTooltip(canvas, area)
     -- Resource POIs: their shared stock, never an owner (decision 0048).
     local stock = WF.Stock and WF.Stock.TooltipInfo and WF.Stock:TooltipInfo(area.id)
     if stock then
-      tooltip:AddDoubleLine(stock.name .. " stock", stock.level .. " / " .. stock.capacity, 0.8, 0.8, 0.8, 1, 1, 1)
+      tooltip:AddDoubleLine(WF.L(stock.name) .. " stock", stock.level .. " / " .. stock.capacity, 0.8, 0.8, 0.8, 1, 1, 1)
       tooltip:AddLine(stock.status, 1, 1, 1)
       if stock.here then tooltip:AddLine("You are here", 0.3, 1, 0.3) end
     end
@@ -226,6 +233,10 @@ local function ShowAreaTooltip(canvas, area)
       tooltip:AddGap(5)
       tooltip:AddLine(hint, 0.6, 0.6, 0.6, true)
     end
+    for name, section in pairs(Map.tooltipSections or {}) do
+      local added, sectionError = pcall(section, tooltip, area)
+      if not added and WF.RecordError then WF.RecordError("map tooltip section " .. name, sectionError) end
+    end
     tooltip:Show()
   end)
   if not ok and WF.RecordError then WF.RecordError("map area tooltip", tooltipError) end
@@ -261,7 +272,7 @@ local function ShowRouteTooltip(canvas, slot)
     else
       tooltip:AddLine("Enemy " .. name, 1, 0.4, 0.4)
     end
-    if info.owner then tooltip:AddDoubleLine("Sent by", info.owner, 0.8, 0.8, 0.8, 1, 1, 1) end
+    if info.owner then tooltip:AddDoubleLine("Sent by", info.owner, 0.8, 0.8, 0.8, 1, 1, 1, true) end
     tooltip:AddDoubleLine("From", info.from, 0.8, 0.8, 0.8, 1, 1, 1)
     tooltip:AddDoubleLine("To", info.to, 0.8, 0.8, 0.8, 1, 1, 1)
     tooltip:AddDoubleLine("Arrives in", FormatDuration(mathMax(info.left, 0)), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -276,17 +287,20 @@ end
 -- by its zone, not by its Settlement. Keyed by the catalog's map file.
 local ZONE_NAMES = {
   Arathi = "Arathi Highlands", Ashenvale = "Ashenvale", Barrens = "The Barrens",
-  Durotar = "Durotar", Duskwood = "Duskwood", Dustwallow = "Dustwallow Marsh",
-  Elwynn = "Elwynn Forest", Hilsbrad = "Hillsbrad Foothills", Mulgore = "Mulgore",
-  Orgrimmar = "Orgrimmar", Redridge = "Redridge Mountains",
+  Darkshore = "Darkshore", Desolace = "Desolace", Durotar = "Durotar", Duskwood = "Duskwood", Dustwallow = "Dustwallow Marsh",
+  Elwynn = "Elwynn Forest", Hilsbrad = "Hillsbrad Foothills", LochModan = "Loch Modan",
+  Mulgore = "Mulgore", Orgrimmar = "Orgrimmar", Redridge = "Redridge Mountains",
+  Silverpine = "Silverpine Forest",
   StonetalonMountains = "Stonetalon Mountains", StormwindCity = "Stormwind City",
-  Stranglethorn = "Stranglethorn Vale", Tanaris = "Tanaris", Westfall = "Westfall",
+  Stranglethorn = "Stranglethorn Vale", Tanaris = "Tanaris", ThousandNeedles = "Thousand Needles",
+  ThunderBluff = "Thunder Bluff", Tirisfal = "Tirisfal Glades", Westfall = "Westfall",
 }
 
 local function FrontZoneName(area)
   return ZONE_NAMES[area.map] or area.map or area.label or area.id
 end
--- Shared with the War Balance banner and the front card (main_window_*).
+-- Shared with the War Balance banner, the front card and the place lists
+-- (main_window_*), and with the capture texts (capture_hud.lua).
 Map.FrontZoneName = FrontZoneName
 
 function Map:ShowCampaignFrontTooltip(canvas, record)

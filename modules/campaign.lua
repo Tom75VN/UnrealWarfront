@@ -651,7 +651,8 @@ end
 
 -- The 0102 § 4 reset: owners, bars, windows, garrisons, War Chests, scouts and
 -- unresolved attacks go; wallets, reserves and stocks stay; pending pledges
--- and armies on the march come back to the reserve.
+-- and armies on the march come back to the reserve; the Recruitment Capacity is
+-- full again (UW-0037).
 function Campaign:Reset(now)
   -- Prepare/refund armies before any destructive campaign cleanup. An exception
   -- leaves their orders and the old campaign available for the next retry.
@@ -667,8 +668,10 @@ function Campaign:Reset(now)
     capture.owners, capture.captured, capture.hints, capture.alerts = {}, {}, {}, {}
     capture.states, capture.cloud = {}, {}
   end
+  if WF.Army and WF.Army.ResetCampaign then WF.Army:ResetCampaign() end
   if WF.Garrison and WF.Garrison.ResetCampaign then WF.Garrison:ResetCampaign() end
   if WF.Scout and WF.Scout.ResetCampaign then WF.Scout:ResetCampaign() end
+  if WF.Catchup and WF.Catchup.ResetCampaign then WF.Catchup:ResetCampaign() end
   self.repeats, self.confirmed, self.witness, self.answer = {}, {}, nil, nil
   return back
 end

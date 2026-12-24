@@ -16,7 +16,7 @@ local ROW_HEIGHT, PAD, BOX_SIZE, TEXT_LEFT = 22, 10, 22, 36
 local ROWS = {
   {
     text = "Points of interest",
-    tooltip = "Show Outposts, Settlements, War Camps and resources on the map and minimap.",
+    tooltip = "Show Outposts, Strongholds, War Camps and resources on the map and minimap.",
     get = "Hidden", set = "SetHidden",
   },
   {

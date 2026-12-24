@@ -1646,8 +1646,10 @@ function Transport:OnAddonMessage(prefix, text, chatType, sender, target, zoneCh
   if not capture or not capture.OnMessage then return Reject("capture") end
   -- The catch-up answers an addressed digest to its sender alone.
   if chatType == "WHISPER" and ADDRESSED[parsed.id] then capture.addressedFrom = WhisperTarget(sender) end
+  -- The stocks follow the pace of the build that sent the state (UW-0026).
+  capture.lineVersion = parsed.version
   local ok, err = pcall(capture.OnMessage, capture, parsed.id, parsed.data, sender, false)
-  capture.addressedFrom = nil
+  capture.addressedFrom, capture.lineVersion = nil, nil
   if not ok then
     if WF.RecordError then WF.RecordError("capture message", err) end
     return false
