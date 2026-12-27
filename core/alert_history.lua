@@ -17,6 +17,16 @@ local function Valid(entry)
     and (entry.k == nil or (type(entry.k) == "string" and #entry.k > 0 and #entry.k <= 64))
 end
 
+-- Earlier versions saved this title in the text of captures not seen live.
+local function Plain(text)
+  local old = "Missed capture"
+  for _, title in ipairs({ old, WF.L and WF.L(old) or old }) do
+    local prefix = title .. " - "
+    if string.sub(text, 1, #prefix) == prefix then return string.sub(text, #prefix + 1) end
+  end
+  return text
+end
+
 function History:Initialize()
   self.loaded = true
   if self.store then return end
@@ -35,7 +45,7 @@ function History:Initialize()
       local entry = bucket.entries[index]
       if Valid(entry) then
         store.entries[#store.entries + 1] = {
-          category = entry.category, text = entry.text, at = entry.at, read = entry.read == true,
+          category = entry.category, text = Plain(entry.text), at = entry.at, read = entry.read == true,
           side = (entry.side == "A" or entry.side == "H") and entry.side or nil, k = entry.k,
           e = entry.e == true or nil,
         }

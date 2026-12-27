@@ -131,15 +131,9 @@ local function Driver()
   return driver
 end
 
--- Sets a line's icon to the resource's atlas piece, keeping its proportions;
--- false when the piece is missing (the amount then shows alone).
+-- False when the resource has no icon (the amount then shows alone).
 local function ApplyIcon(icon, resource)
-  local skin = WF.Skin
-  local name = "icon." .. resource
-  local piece = skin and skin:Piece(name)
-  if not piece or not skin:Apply(icon, name) then return false end
-  icon:SetHeight(ICON_SIZE * piece.h / piece.w)
-  return true
+  return WF.Skin and WF.Skin:Apply(icon, "gather." .. resource) or false
 end
 
 -- key merges lines; resource is set only for a gathering line.

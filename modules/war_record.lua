@@ -385,16 +385,24 @@ end
 -- The counter is trusted again only once a loading screen has settled, so a
 -- late value after login or a battleground's kills are never credited. Kills
 -- during that short wait are lost rather than guessed. Kills still waiting for
--- their split when the interface was reloaded become assists then.
+-- their split when the interface was reloaded become assists then. The clock
+-- reads 0 while a reload loads (api.gettime_zero_at_entering_world): a wait
+-- started then is over on the first frame, so it starts once the clock runs.
 function WarRecord:OnEnteringWorld()
   self.killBaseline = nil
   self.settleToken = (self.settleToken or 0) + 1
   local token = self.settleToken
-  After(KILL_SETTLE, function()
+  local function Settle()
     if token ~= self.settleToken then return end
-    self.killBaseline = SessionKills()
-    self:FlushPendingKills()
-  end)
+    local now = Clock()
+    if now and now <= 0 then return After(0, Settle) end
+    After(KILL_SETTLE, function()
+      if token ~= self.settleToken then return end
+      self.killBaseline = SessionKills()
+      self:FlushPendingKills()
+    end)
+  end
+  Settle()
 end
 
 -- Our own or our pet's killing blow on a player, kept a short while so the

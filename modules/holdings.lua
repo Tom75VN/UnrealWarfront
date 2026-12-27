@@ -285,6 +285,20 @@ function Holdings:Tick()
   return true
 end
 
+-- Resources given back above their cap wait in carry and come back to the
+-- wallet as room appears (Show). False when nothing can be kept here.
+function Holdings:Keep(resource, amount)
+  if not Whole(amount, 1, MAX_VALUE) or not self:Tick() then return false end
+  local entry = Bucket().chars[WF.Capture:Me()]
+  for i = 1, RESOURCE_COUNT do
+    if WF.Economy.RESOURCES[i] == resource then
+      entry.carry[i] = Clamp(entry.carry[i] + amount, -MAX_VALUE, MAX_VALUE)
+      return true
+    end
+  end
+  return false
+end
+
 local function SafeTick()
   local ok, err = pcall(Holdings.Tick, Holdings)
   if not ok and WF.RecordError then WF.RecordError("Holdings:Tick", err) end

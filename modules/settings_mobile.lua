@@ -12,9 +12,10 @@ local Panel = WF.SettingsPanel
 --
 -- With unrealUI installed the options are a Warfront category of that window
 -- (Mobile.Install adds it to unrealUI's list of sibling addons; unrealUI is
--- not changed). Without it, or if it lacks the calls, the same rows fill the
--- Settings page of the Warfront window (Mobile.BuildPage). Both read and write
--- the rows of modules/settings.lua, so the two always agree.
+-- not changed). Without it they are one of the touch window the Unreal addons
+-- share (Mobile.SharedCategory). If neither takes them, the same rows fill the
+-- Settings page of the Warfront window (Mobile.BuildPage). All read and write
+-- the rows of modules/settings.lua, so they always agree.
 local Mobile = {}
 Panel.Mobile = Mobile
 
@@ -38,17 +39,6 @@ local function Native()
   local compat = WF.Compat
   if compat and compat.MobileSettings then return compat.MobileSettings() end
   return nil
-end
-
--- The flag before each language, as in unrealUI's own language row (media/
--- Textures/UI/Flag, built by tools/build_language_flags.py). The path is
--- rebuilt here, never saved.
-local FLAG_PATH = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Flag\\WFLang"
-local FLAG_STEM = { enUS = "EnUS", frFR = "FrFR", esES = "EsES", ruRU = "RuRU", zhCN = "ZhCN" }
-
-local function FlagTexture(code)
-  local stem = FLAG_STEM[code]
-  return stem and (FLAG_PATH .. stem) or nil
 end
 
 -- One option as a row of unrealUI's window. Everything applies at once, as in
@@ -83,10 +73,7 @@ local function Item(row)
     item.options = {}
     local language = row.variable == "Warfront_Language"
     for _, choice in ipairs(row.choices()) do
-      item.options[#item.options + 1] = {
-        value = choice.value, text = choice.label,
-        icon = language and FlagTexture(choice.value) or nil,
-      }
+      item.options[#item.options + 1] = { value = choice.value, text = choice.label, icon = choice.icon }
     end
     if language then item.immediate, item.reload, item.columns = nil, true, 3 end
   end
@@ -100,7 +87,7 @@ function Mobile.Items(spec)
   return items
 end
 
-local function Category(data, icon)
+local function Pages()
   local pages = {}
   for _, spec in ipairs(Panel.PAGES) do
     pages[#pages + 1] = {
@@ -109,8 +96,17 @@ local function Category(data, icon)
       Items = function() return Mobile.Items(spec) end,
     }
   end
+  return pages
+end
+
+local function Category(data, icon)
   local ok, label = pcall(data.UL, "GAMESETTINGS_WARFRONT")
-  return { id = "warfront", label = ok and type(label) == "string" and label or "Warfront", icon = icon, pages = pages }
+  return { id = "warfront", label = ok and type(label) == "string" and label or "Warfront", icon = icon, pages = Pages() }
+end
+
+-- The shared window (libs/UnrealSettings) adds the name and the icon itself.
+function Mobile.SharedCategory()
+  return { pages = Pages() }
 end
 
 -- Puts the category in unrealUI's list, in front of what that window already
@@ -153,9 +149,16 @@ function Mobile:Start()
   if timer and timer.After then timer.After(2, function() Mobile:Start() end) end
 end
 
--- Draws unrealUI's window again, after something outside its own taps changed
+-- Draws the touch window again, after something outside its own taps changed
 -- a value (the warning that turns "Sync at logout" off).
 function Panel.redraw()
+  local compat = WF.Compat
+  local host, shared
+  if compat and compat.SettingsHost then host, shared = compat.SettingsHost() end
+  if shared and host.mobile then
+    pcall(host.RefreshSettingsPage, Panel.PAGES[1].id)
+    return
+  end
   local _, window = Native()
   if type(window) == "table" and window.shown and type(window.Refresh) == "function" then
     pcall(window.Refresh, window)

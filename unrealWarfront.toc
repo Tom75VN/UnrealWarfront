@@ -9,7 +9,7 @@
 ## IconTexture: Interface\AddOns\unrealWarfront\media\Textures\UI\WarfrontMinimapIcon
 ## Author: Tom
 ## X-Copyright: (c) 2026 Tom. All rights reserved.
-## Version: 0.4.0
+## Version: 0.4.1
 ## SavedVariables: WarfrontDB, WarfrontJournal
 ## SavedVariablesPerCharacter: WarfrontImport
 ## OptionalDeps: unrealWarfront_Cloud
@@ -41,6 +41,7 @@ data\gold_alphabet_localized.lua
 data\ticket_keys.lua
 data\changelog.lua
 modules\ui_skin.lua
+modules\gauge.lua
 modules\area_contours.lua
 modules\map.lua
 modules\map_routes.lua
@@ -91,6 +92,11 @@ modules\main_window_drawers.lua
 modules\minimap_button.lua
 modules\hud_button.lua
 modules\welcome.lua
+libs\UnrealSettings\Widgets.lua
+libs\UnrealSettings\Window.lua
+libs\UnrealSettings\Update.lua
+libs\UnrealSettings\TouchKit.lua
+libs\UnrealSettings\Touch.lua
 modules\settings.lua
 modules\settings_mobile.lua
 modules\p2ptest.lua

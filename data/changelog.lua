@@ -6,6 +6,35 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.4.1", date = "2026-12-28", sections = {
+    { "Added", {
+      "Sync page: with Unreal Homefront installed, one page and one paste now sync both addons.",
+      "A window now tells you when a newer Warfront is available, once for each version.",
+    } },
+    { "Changed", {
+      "War tab: sending an army to a place with no known garrison now opens a clear warning window, with Send anyway and Cancel.",
+      "Map: once scouted, a place whose garrison is empty now says so in its tooltip.",
+      "Settings: with unrealUI, Warfront's options now use the same checkboxes, sliders, menus and buttons as unrealUI's.",
+      "Settings: without unrealUI, a window with the same look lists Warfront and your other Unreal addons, on desktop and mobile.",
+      "Map: the stock bars of Gold Mines, Farms and Forests now have a thin frame and softer colors.",
+      "Capture panel: its bar has the same new look; the part no faction holds is now dark instead of grey.",
+      "Gathering: Gold, Food and Wood have new icons above your character and in the panel of a Gold Mine, Farm or Forest.",
+      "Territory, Resources, Army and War tabs: every bar has this new look too, and the camps of a Front Network share one frame.",
+      "Journal: captures no longer say Missed capture. The Missed captures option is gone; the other capture options cover them.",
+    } },
+    { "Changed: Desktop", {
+      "Settings: each language now has its flag in the Language menu.",
+    } },
+    { "Fixed", {
+      "Active Front: Outposts could still turn neutral after their Stronghold was captured, once a player who had missed it came back.",
+      "Map: a place could be shown with an empty garrison when its garrison was simply unknown.",
+      "Leaderboard tab: after a /reload, some of your kills could be counted twice, or your next ones not at all.",
+      "Players tab: a player's faction flag could stay missing for several minutes after they logged in or reached level 5.",
+    } },
+    { "Fixed: Desktop", {
+      "Minimap button: after a /reload, it could go back to its first place; it now stays where you put it.",
+    } },
+  } },
   { version = "0.4.0", date = "2026-12-24", sections = {
     { "Heads up", {
       "Army tab: recruiting now uses Recruitment Capacity: 25 when full, 1 back every 5 minutes, even offline. Scouts use none.",

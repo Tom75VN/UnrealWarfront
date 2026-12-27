@@ -185,16 +185,21 @@ local function ShowAreaTooltip(canvas, area)
       if scout.discovered then
         tooltip:AddDoubleLine("Discovered", FormatDuration(scout.discovered) .. " left", 0.8, 0.8, 0.8, 0.3, 1, 0.3)
         local view = scout.garrison
-        local units = {}
-        for index = 1, #WF.Garrison.UNIT_ORDER do
-          local key = WF.Garrison.UNIT_ORDER[index]
-          units[#units + 1] = { key = key, count = view and view[key] or "?", faded = not view or view[key] == 0 }
+        if view and view.used == 0 then
+          tooltip:AddDoubleLine("Garrison", "empty, seen " .. FormatDuration(scout.seen) .. " ago",
+            0.8, 0.8, 0.8, 0.3, 1, 0.3)
+        else
+          local units = {}
+          for index = 1, #WF.Garrison.UNIT_ORDER do
+            local key = WF.Garrison.UNIT_ORDER[index]
+            units[#units + 1] = { key = key, count = view and view[key] or "?", faded = not view or view[key] == 0 }
+          end
+          tooltip:AddDoubleLine("Garrison", view and ("seen " .. FormatDuration(scout.seen) .. " ago") or "unknown",
+            0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
+          local side = view and (view.owner == "H" or view.owner == "A") and view.owner
+            or WF.Capture and WF.Capture:MyFaction()
+          tooltip:AddUnits(units, side)
         end
-        tooltip:AddDoubleLine("Garrison", view and ("seen " .. FormatDuration(scout.seen) .. " ago") or "unknown",
-          0.8, 0.8, 0.8, 0.8, 0.8, 0.8)
-        local side = view and (view.owner == "H" or view.owner == "A") and view.owner
-          or WF.Capture and WF.Capture:MyFaction()
-        tooltip:AddUnits(units, side)
       end
       if scout.allied then
         tooltip:AddDoubleLine("Allied scout", "arrives in " .. FormatDuration(scout.allied), 0.8, 0.8, 0.8, 1, 1, 1)

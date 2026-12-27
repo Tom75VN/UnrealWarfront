@@ -330,13 +330,15 @@ local function OnUpdate(_, delta)
   if elapsed < POLL_INTERVAL then return end
   elapsed = 0
   local now = Now()
+  -- The clock reads 0 in the loading events of a reload
+  -- (api.gettime_zero_at_entering_world): HINT_DELAY starts with the clock.
+  if not Companion.activeAt and now > 0 then Companion.activeAt = now end
   Companion:Poll(now)
   Companion:Nudge(now, WF.Epoch and WF.Epoch() or 0)
 end
 
 local function OnEnteringWorld()
   Companion.active = true
-  if not Companion.activeAt then Companion.activeAt = Now() end
 end
 
 if type(CreateFrame) == "function" then

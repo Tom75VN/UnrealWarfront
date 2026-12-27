@@ -3289,7 +3289,11 @@ function Capture:Detail(id, view, side, now)
   if not FACTION_KEYS[view.owner] then return "Capture time " .. Clock(CAPTURE_DURATION) end
   local used, capacity = self:GarrisonOccupancy(id)
   local dur = self:AttemptDuration(id)
-  if used == 0 then return "Capture time " .. Clock(dur) .. " (empty garrison)" end
+  if used == 0 then
+    -- Nothing heard about this garrison is not an empty one.
+    local known = WF.Garrison and WF.Garrison.Known and WF.Garrison:Known(id)
+    return "Capture time " .. Clock(dur) .. (known and " (empty garrison)" or "")
+  end
   return "Capture time " .. Clock(dur) .. " (garrison " .. used .. "/" .. capacity .. " Unit Size)"
 end
 

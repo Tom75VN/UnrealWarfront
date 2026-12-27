@@ -54,6 +54,7 @@ local WebSync = {
   WITNESS_KEEP = { 100, 20 },
   MAX_DEPTH = 24,
   MAX_PASTE = 349620, -- Signed envelope around a 256 KiB canonical import.
+  MAX_PARTNER = 200000, -- What the partner addon adds to a paste (Join).
   -- Pasted copies kept in the save (UW-0014): characters, and bytes in all
   -- (the companion reads a save of 8 MiB at most).
   PASTE_KEPT = 8,
@@ -455,7 +456,26 @@ function WebSync:RestorePaste(tries)
   return queued
 end
 
+-- Another addon of the same page (Unreal Homefront), so that one page opens for both:
+--   Link(room, reason, secret): its own Lua data for the link, at most room bytes, or nil.
+--   Paste(text): takes its own part and returns the rest of the text.
+-- A failing partner changes nothing for Warfront. True when it is taken.
+function WebSync:Join(partner)
+  if type(partner) ~= "table" or type(partner.Link) ~= "function" or type(partner.Paste) ~= "function" then return false end
+  self.partner = partner
+  return true
+end
+
+local function AskPartner(name, ...)
+  local partner = WebSync.partner
+  if not partner then return nil end
+  local ok, answer = pcall(partner[name], ...)
+  if ok then return type(answer) == "string" and answer or nil end
+  WF.RecordError("WebSync:" .. name, answer)
+end
+
 function WebSync:ImportPaste(text, done, restored)
+  if type(text) == "string" and #text <= self.MAX_PASTE + self.MAX_PARTNER then text = AskPartner("Paste", text) or text end
   if type(text) ~= "string" or #text > self.MAX_PASTE then return false, "size" end
   local keyId, encoded, signature = string.match(text, "^%s*WFP1%.([0-9a-z])%.([A-Za-z0-9_%-]+)%.([A-Za-z0-9_%-]+)%s*$")
   if not keyId then return false, "format" end
@@ -622,7 +642,12 @@ function WebSync:Payload(state, key, bucket, char, n, prefix, reason)
       scopeSchema = WF.Ruleset and WF.Ruleset.SCHEMA or nil,
       scopes = { [key] = sent },
     }, budget)
-    if data then return data, head, sent end
+    if data then
+      local room = budget - #data - 1
+      local more = AskPartner("Link", room, reason, state.secret)
+      if more and #more <= room then data = data .. "\n" .. more end
+      return data, head, sent
+    end
   end
   return nil, "size"
 end

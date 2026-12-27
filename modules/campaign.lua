@@ -412,6 +412,16 @@ local function NoteOnline(self, server)
   self.store.seen = server
 end
 
+-- Whether the current online interval has just begun: this client was away for
+-- more than ONLINE_JOIN s, a /reload is not. nil when no time is known. For
+-- the saved sieges of modules/front.lua (decision UW-0040).
+function Campaign:Returned()
+  local online = self.store and self.store.online
+  local last = online and online[#online]
+  if not last then return nil end
+  return last.a == last.b
+end
+
 -- Capital windows (modules/front.lua) -----------------------------------------
 
 -- A capital siege window this client knows, kept by server start time for the

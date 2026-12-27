@@ -34,7 +34,7 @@ Locale.DEFAULT = DEFAULT_LANGUAGE
 local SENTENCES = {
   "The %s is attacking %s!",
   "Enemy capture at %s!",
-  "%s captures missed. See the Journal.",
+  "%s captures. See the Journal.",
   "The %s captured %s.",
   "The %s captured the neutral place %s.",
   "Players %s   Full in %s",
@@ -67,6 +67,7 @@ local SENTENCES = {
   "Siege: %s for a full bar (garrison %s/%s Unit Size), %s needed to advance. %s",
   "Capture time %s",
   "Capture time %s (empty garrison)",
+  "empty, seen %s ago",
   "Capture time %s (garrison %s/%s Unit Size)",
   "Locked: the %s front is not active here",
   "reach level %s to take part",

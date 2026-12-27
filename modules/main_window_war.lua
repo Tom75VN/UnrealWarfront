@@ -262,10 +262,7 @@ function Garrison:Build()
     cell.bar = Skin():Bar(cell, 150, 10, colour)
     Place(cell.bar, cell, 34, -17)
     -- The basket's share, a lighter segment after the War Chest's fill.
-    cell.ghost = cell.bar:CreateTexture(nil, "ARTWORK")
-    Skin():Apply(cell.ghost, "fill." .. colour)
-    cell.ghost:SetAlpha(0.45)
-    cell.ghost:SetHeight(cell.bar.fill:GetHeight())
+    cell.ghost = WF.Gauge.New(cell.bar, cell.bar.faces[colour], "ARTWORK", nil, 0.45)
     cell.ghost:Hide()
     local h = Window.host and 36 or 20
     cell.small = NewButton(cell, "dark", 52, h, "+" .. kindsChest[index][2])
@@ -443,10 +440,10 @@ function Garrison:Update(now)
       Skin():SetBar(cell.bar, filled, cell.kind == "gold" and "gold" or "brown")
       local extra = goal and goal > 0 and math.min((value + picked) / goal, 1) - filled or 0
       if extra > 0 then
-        local inset = (cell.bar:GetWidth() - cell.bar.inner) / 2
-        cell.ghost:SetWidth(cell.bar.inner * extra)
-        cell.ghost:ClearAllPoints()
-        cell.ghost:SetPoint("TOPLEFT", cell.bar, "TOPLEFT", inset + cell.bar.inner * filled, -inset)
+        local bar = cell.bar
+        cell.ghost:Size(bar.inner * extra, bar.depth)
+        cell.ghost.area:ClearAllPoints()
+        cell.ghost.area:SetPoint("TOPLEFT", bar, "TOPLEFT", bar.edge + bar.inner * filled, -bar.inset)
       end
       Show(cell.ghost, extra > 0)
       Show(cell.small, not closed)
@@ -745,6 +742,62 @@ function SiegeRow.SetChecks(row, checks)
   if (not not row.scouted:IsShown()) ~= (scouted ~= nil) then Show(row.scouted, scouted) end
 end
 
+-- Warning window before an army leaves for a place without a known defender
+-- (Attack:NoGarrisonKnown). Its cover takes every press of the main window until
+-- the player answers; made in the page, it hides with it.
+local WasteWarning = {
+  WIDTH = 380, PAD = 18, ICON = 24,
+  TITLE = "This army may be wasted",
+  UNKNOWN = "No garrison is known at %s.\n\nYour army may find nobody to fight. Units sent never come back.",
+  EMPTY = "The garrison of %s is empty.\n\nUnless defenders arrive first, your army will find nobody to fight. Units sent never come back.",
+}
+
+function WasteWarning.Build(page)
+  local width, pad = WasteWarning.WIDTH, WasteWarning.PAD
+  local cover = NewFrame(page.frame, 1, 1)
+  cover:SetAllPoints(Window.frame)
+  cover:SetFrameLevel((Window.frame:GetFrameLevel() or 0) + 80)
+  cover:EnableMouse(true)
+  local shade = cover:CreateTexture(nil, "BACKGROUND")
+  shade:SetTexture("Interface\\Buttons\\WHITE8X8")
+  shade:SetVertexColor(0, 0, 0, 0.6)
+  shade:SetAllPoints(cover)
+
+  local box = NewFrame(cover, width, 150)
+  box:SetPoint("CENTER", cover, "CENTER", 0, 0)
+  GoldNotice.New(box)
+  local icon = Skin():Icon(box, "icon.warning", WasteWarning.ICON, WasteWarning.ICON)
+  Place(icon, box, pad, -14)
+  local title = NewText(box, "GameFontNormalLarge", pad + WasteWarning.ICON + 8, -16,
+    width - 2 * pad - WasteWarning.ICON - 8)
+  title:SetHeight(20)
+  Kit.FitText(title, WasteWarning.TITLE, title.room)
+  cover.body = Kit.NewBlock(box, "GameFontHighlight", pad, -50, width - 2 * pad)
+
+  local buttonWidth, buttonHeight = (width - 2 * pad - 10) / 2, box.wfMobile and 34 or 26
+  cover.send = NewButton(box, "red", buttonWidth, buttonHeight, "Send anyway", Window.Launch)
+  cover.send:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", pad, 14)
+  cover.cancel = NewButton(box, "dark", buttonWidth, buttonHeight, "Cancel", Window.CancelLaunch)
+  cover.cancel:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -pad, 14)
+  cover.box, cover.room = box, 50 + 16 + buttonHeight + 14
+  cover:Hide()
+  return cover
+end
+
+-- target: the place to warn about, nil to close.
+function WasteWarning.Update(page, target)
+  if not target then
+    if page.waste then page.waste:Hide() end
+    return
+  end
+  if not page.waste then page.waste = WasteWarning.Build(page) end
+  local cover = page.waste
+  local text = WF.Garrison:Known(target.id) and WasteWarning.EMPTY or WasteWarning.UNKNOWN
+  SetText(cover.body, string.format(WF.L(text), AreaName(target)), true)
+  cover.box:SetHeight(cover.room + cover.body.blockHeight)
+  cover:Show()
+end
+
 function War:Build()
   local mobile = self.frame.wfMobile
   local gap, inset, sectionGap = 8, 10, 2
@@ -1005,13 +1058,13 @@ function War:Update(now)
   -- The Front Network travel the order would take if it left now (0123 § 5).
   local duration = origin and target and (scout:DepartureTravel(origin, target, faction))
   SetText(self.travel, duration and ("Travel: " .. Duration(duration)) or Paint("DIM", "Travel: -"))
-  Show(self.actions, not Window.launch)
-  Show(self.confirm, Window.launch)
   local undefended = target and attack:NoGarrisonKnown(target.id, now)
-  if Window.launch then
-    SetText(self.confirmText, undefended
-      and Paint("BAD", "No garrison known there: this army may be wasted. Send anyway?")
-      or Paint("GOLD", "Send " .. attack.Composition(army, faction) .. "? The units never come back."))
+  local asking = Window.launch and not undefended
+  Show(self.actions, not asking)
+  Show(self.confirm, asking)
+  WasteWarning.Update(self, Window.launch and undefended and target)
+  if asking then
+    SetText(self.confirmText, Paint("GOLD", "Send " .. attack.Composition(army, faction) .. "? The units never come back."))
   end
   local ready, reason = false, "pick a target first"
   if target then ready, reason = attack:Check(target.id, army, now) end

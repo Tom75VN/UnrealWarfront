@@ -67,10 +67,7 @@ local FRONT = {
   STAT_RIGHT = 12, STAT_GAP = 18, STAT_ICON = 18, CUT_COLOR = { 0.35, 0.78, 1.00 },
   -- Each cut shows both factions, the player's first (user, 2026-12-20).
   OTHER_GAP = 4, CUT_COLORS = { H = { 0.90, 0.25, 0.20 }, A = { 0.25, 0.55, 1.00 } },
-  CAMP_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Front\\WarCampSegment",
-  CAMP_COLORS = {
-    A = { 0.10, 0.42, 1.00 }, H = { 0.90, 0.12, 0.08 }, N = { 0.48, 0.48, 0.48 },
-  },
+  CAMP_FILLS = { A = "blue", H = "red", N = "grey" }, -- of modules/gauge.lua, in one track
   -- Gold frame (tools/build_section_border.py, 128 x 128, 16 px slices),
   -- drawn with 6 px corners (thinned from 12 in three steps, user 2026-11-15); y from the row top, the top line through the
   -- name's middle, broken under the name.
@@ -352,8 +349,8 @@ function FRONT.Hit(panel, height, continent, kind, tooltip)
 end
 
 -- One continent's Front Network strip under its route rail, in its own gold
--- frame. One neutral source texture per War Camp segment is tinted grey,
--- Horde red or Alliance blue in Lua; segments are pooled and only grow when a
+-- frame: one track, and in it one fill per War Camp, grey, Horde red or
+-- Alliance blue (modules/gauge.lua); segments are pooled and only grow when a
 -- continent has more War Camps (decision 0123 section 8).
 function FRONT.NetworkStrip(parent, width, continent, corner)
   local height = FRONT.NET_TOP - FRONT.NET_BOTTOM
@@ -639,6 +636,7 @@ function Territory:UpdateNetworkText(network, view, continent, mine)
   if total == 0 then
     SetText(view.text, "")
     SetText(view.empty, "No War Camps")
+    if view.track then view.track:Hide() end
     for index = 1, #view.segments do view.segments[index]:Hide() end
     return nil
   end
@@ -656,7 +654,7 @@ function Territory:UpdateNetworkText(network, view, continent, mine)
 end
 
 -- Lays out one strip's segments at `width` (shared by both continents so
--- their camps match, user 2026-11-21) and tints them by owner, both factions
+-- their camps match, user 2026-11-21) and colours them by owner, both factions
 -- as on the world map (user, 2026-12-20); the count and cuts stay the player's.
 function Territory:UpdateNetworkBar(network, view, width)
   local camps = view.camps
@@ -665,28 +663,32 @@ function Territory:UpdateNetworkBar(network, view, width)
   local gap = FRONT.CAMP_GAP
   local room = width * total + gap * (total - 1)
   if view.segmentCount ~= total or view.width ~= room then
+    local Gauge = WF.Gauge
     view.segmentCount, view.width = total, room
     view.bar:SetWidth(room)
+    if not view.track then
+      view.track = Gauge.New(view.bar, "track", "BORDER")
+      view.track.area:SetPoint("TOPLEFT", view.bar, "TOPLEFT", 0, 0)
+    end
+    view.track:Size(room, FRONT.CAMP_H)
+    -- The camps share the inside of the track.
+    local edge = FRONT.CAMP_H * Gauge.EDGE
+    local inside = (room - 2 * edge - gap * (total - 1)) / total
     for index = 1, total do
       local segment = segments[index]
       if not segment then
-        segment = Skin():Icon(view.bar, nil, width, FRONT.CAMP_H, "ARTWORK")
-        segment:SetTexture(FRONT.CAMP_TEXTURE)
+        segment = Gauge.New(view.bar, "grey", "ARTWORK")
         segments[index] = segment
       end
-      segment:SetWidth(width)
-      Place(segment, view.bar, (index - 1) * (width + gap), 0)
+      segment:Size(math.max(1, inside), FRONT.CAMP_H * Gauge.FILL)
+      Place(segment.area, view.bar, edge + (index - 1) * (inside + gap), -FRONT.CAMP_H * Gauge.INSET)
     end
   end
+  view.track:Show()
   for index = 1, #segments do
     local segment = segments[index]
     if index <= total then
-      local colorKey = network:Owner(camps[index]) or "N"
-      if segment.colorKey ~= colorKey then
-        local color = FRONT.CAMP_COLORS[colorKey]
-        segment.colorKey = colorKey
-        segment:SetVertexColor(color[1], color[2], color[3], 1)
-      end
+      segment:Face(FRONT.CAMP_FILLS[network:Owner(camps[index]) or "N"])
       segment:Show()
     else
       segment:Hide()

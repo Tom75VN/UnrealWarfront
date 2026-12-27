@@ -888,14 +888,12 @@ local function StockText(area)
   return level .. "/" .. capacity, share, view.resource
 end
 
--- Small stock bar under the label: the relief fill of the resource, as in the
--- main window, and a dark part for the rest. Local display only. Both pieces sit on the label's
--- own draw layer (OVERLAY), side by side, so the bar stacks like the text
--- above neighbouring icons and never needs two pieces to overlap.
-Map.STOCK_FILLS = { gold = "fill.gold", wood = "fill.brown", food = "fill.red" }
-local STOCK_BAR_TEXTURE = "Interface\\Buttons\\WHITE8X8"
+-- Small stock gauge under the label: a recessed track (stockBarBack) and the fill of the
+-- resource (stockBarFill), modules/gauge.lua. Local display only. The track is on ARTWORK: a
+-- BACKGROUND may not draw in a child frame (rendering.background_layer_child_frame_not_drawn).
+Map.STOCK_ART = { gold = "small.gold", wood = "small.wood", food = "small.red" }
 local STOCK_BAR_WIDTH = 30
-local STOCK_BAR_HEIGHT = 5 -- the relief shows from this height
+local STOCK_BAR_HEIGHT = 5
 
 local function HideStockBar(entry)
   if entry.stockBarBack then HideObject(entry.stockBarBack) end
@@ -1000,50 +998,40 @@ end
 
 -- The bar keeps the proportions of the number above it.
 local function PlaceStockBar(entry, share, resource)
-  local piece = Map.STOCK_FILLS[resource] or Map.STOCK_FILLS.gold
+  local art = Map.STOCK_ART
+  local piece = art[resource] or art.gold
   local scale = Map.StockFontSize() / Map.STOCK_ZOOM.size
   local width, height = STOCK_BAR_WIDTH * scale, STOCK_BAR_HEIGHT * scale
   if not entry.stockBarBack then
     local layer = LabelFrame(entry)
     if not layer or type(layer.CreateTexture) ~= "function" then return end
     local ok = pcall(function()
-      local back = layer:CreateTexture(nil, "OVERLAY")
-      back:SetTexture(STOCK_BAR_TEXTURE)
-      back:SetVertexColor(0, 0, 0, 0.7)
-      local fill = layer:CreateTexture(nil, "OVERLAY")
-      fill:SetTexture(STOCK_BAR_TEXTURE)
+      local back = WF.Gauge.New(layer, "small.track", "ARTWORK")
+      entry.stockBarFill = WF.Gauge.New(layer, piece, "OVERLAY")
       entry.stockBarBack = back
-      entry.stockBarFill = fill
     end)
     if not ok then return end
   end
   local back, fill = entry.stockBarBack, entry.stockBarFill
-  local filled = width * mathMax(0, mathMin(1, share))
+  local edge = height * WF.Gauge.EDGE
+  local filled = (width - 2 * edge) * mathMax(0, mathMin(1, share))
   if share > 0 and filled < scale then filled = scale end
   pcall(function()
     if entry.stockBarScale ~= scale then
       entry.stockBarScale = scale
-      back:SetHeight(height)
-      back:ClearAllPoints()
-      back:SetPoint("TOPRIGHT", entry.stockLabel, "BOTTOM", width / 2, -2 * scale)
-      fill:SetHeight(height)
-      fill:ClearAllPoints()
-      fill:SetPoint("TOPLEFT", entry.stockLabel, "BOTTOM", -width / 2, -2 * scale)
+      back:Size(width, height)
+      back.area:ClearAllPoints()
+      back.area:SetPoint("TOP", entry.stockLabel, "BOTTOM", 0, -2 * scale)
+      fill.area:ClearAllPoints()
+      fill.area:SetPoint("TOPLEFT", back.area, "TOPLEFT", edge, -height * WF.Gauge.INSET)
     end
+    back:Show()
     if filled > 0 then
-      fill:SetWidth(filled)
-      if fill.WarfrontPiece ~= piece and WF.Skin and WF.Skin:Apply(fill, piece) then
-        fill.WarfrontPiece = piece
-      end
+      fill:Face(piece)
+      fill:Size(filled, height * WF.Gauge.FILL)
       fill:Show()
     else
       fill:Hide()
-    end
-    if width - filled > 0.01 then
-      back:SetWidth(width - filled)
-      back:Show()
-    else
-      back:Hide()
     end
   end)
 end

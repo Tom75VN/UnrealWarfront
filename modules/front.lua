@@ -671,6 +671,15 @@ function Front:Expire(rec, now)
   self.expired = self.expired + 1
 end
 
+-- Decision UW-0040: back from an absence during this siege, with no other
+-- player heard since, its outcome is not known here. Never a capital's: its
+-- fall ends the campaign.
+local function Unknown(self, rec)
+  if not rec.away or rec.capital then return false end
+  local heard = WF.Capture and WF.Capture.heardAt
+  return not (heard and heard >= (self.backAt or 0))
+end
+
 -- live: called by a capture event seen as it happens.
 function Front:Evaluate(now, live)
   if not self:HasRoutes() then return end
@@ -710,13 +719,22 @@ function Front:Evaluate(now, live)
       elseif Overdue(rec, now) then
         -- Decision UW-0029: back from an absence, the owners known here may be
         -- older than the siege's outcome, so nothing goes neutral yet.
-        if not rec.seen or now >= (self.holdUntil or 0) then
+        if rec.seen and now >= (self.holdUntil or 0) and Unknown(self, rec) then
+          -- Left to those who saw it; the front opens again after SOFT_AFTER.
+          Close(self, route, rec, "unknown", now)
+          self.last[route.id].at = rec.start + Length(rec) + GRACE
+        elseif not rec.seen or now >= (self.holdUntil or 0) then
           if rec.seen then self:Expire(rec, now) end
           Close(self, route, rec, rec.seen and "expired" or "dropped", now)
           closed = rec.seen
           -- Closed well after the others: the next start is not known here.
           late = now - (rec.start + Length(rec) + GRACE) > TIE_GAP or nil
         end
+      elseif rec.soft and rec.seen and not rec.capital and not self:Ready(rec.node, rec.side, now) then
+        -- Its Outposts are locked, so only the end of the real siege, seen by
+        -- others, takes one from the besieger (decision UW-0040).
+        self.windows[route.id] = nil
+        self.dirty = true
       elseif not rec.seen and now - rec.learned > PENDING_TTL then
         Close(self, route, rec, "dropped", now)
       end
@@ -735,7 +753,10 @@ function Front:Evaluate(now, live)
         if not ready or ready.key ~= key then
           self.ready[route.id] = { key = key, since = now }
         elseif now - ready.since >= SOFT_AFTER then
-          Create(self, route, node, side, now, now, true)
+          rec = Create(self, route, node, side, now, now, true)
+          -- Still nothing known of the siege before it (decision UW-0040).
+          local last = self.last[route.id]
+          if last and last.reason == "unknown" and last.node == node then rec.away = true end
         end
       end
     end
@@ -917,10 +938,23 @@ function Front:OnMessage(kind, parts, sender, now)
   return self:Reject("unknown kind", sender)
 end
 
--- Channel join (modules/p2ptest.lua): one request a little later.
+-- Whether this client was away until now (Campaign:Returned), or nil.
+local function Returned()
+  local campaign = WF.Campaign
+  if campaign and type(campaign.Returned) == "function" then return campaign:Returned() end
+  return nil
+end
+
+-- Channel join (modules/p2ptest.lua) or long pause (Catchup:Resume): one
+-- request a little later.
 function Front:OnJoined(now)
   now = now or Now()
   self.holdUntil = now + CATCHUP_HOLD
+  if Returned() then
+    self.backAt = now
+    for _, rec in pairs(self.windows) do rec.away = true end
+    self.dirty = true
+  end
   if self.askedAt and now - self.askedAt < QUERY_GAP then return false end
   self.askedAt = now
   self.queryAt = now + QUERY_DELAY
@@ -962,7 +996,8 @@ function Front:Save(now)
   for key in pairs(store) do store[key] = nil end
   for routeId, rec in pairs(self.windows) do
     store[routeId] = { node = rec.node, side = rec.side, wall = wall - Floor(now - rec.start),
-      seen = rec.seen or nil, soft = rec.soft or nil, minuteWarned = rec.minuteWarned or nil }
+      seen = rec.seen or nil, soft = rec.soft or nil, minuteWarned = rec.minuteWarned or nil,
+      away = rec.away or nil }
   end
   self.dirty = false
 end
@@ -970,6 +1005,8 @@ end
 function Front:Load(now)
   self.loaded = true
   self.holdUntil = now + CATCHUP_HOLD
+  self.backAt = now
+  local returned = Returned()
   local store = Store()
   if not store then return end
   local wall = Epoch()
@@ -982,6 +1019,12 @@ function Front:Load(now)
       self.windows[routeId] = { node = saved.node, side = saved.side, start = now - age,
         learned = now, seen = saved.seen and true or false, soft = saved.soft and true or nil,
         capital = node.capital or nil, minuteWarned = saved.minuteWarned and true or nil }
+      -- Decision UW-0040. With no online times known, a siege already over is
+      -- one whose end was not seen.
+      local rec = self.windows[routeId]
+      local away = returned
+      if away == nil then away = now >= rec.start + Length(rec) end
+      if away or saved.away then rec.away, self.dirty = true, true end
     end
   end
 end

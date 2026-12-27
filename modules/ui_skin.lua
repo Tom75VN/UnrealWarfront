@@ -42,6 +42,11 @@ local FACTION_EMBLEMS = {
 }
 local EMBLEM_TOP, EMBLEM_BOTTOM, EMBLEM_SIZE = 6, 58, 64
 
+-- What is gathered, over the character and in the capture panel only: the icons of Unreal
+-- Homefront (tools/build_gather_icons.py). The window keeps icon.gold, icon.food and icon.wood.
+local GATHER_SHEET = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WFGatherIcons"
+local GATHER_ICONS = { ["gather.gold"] = 8, ["gather.food"] = 80, ["gather.wood"] = 152 }   -- left, of 256; 64 wide
+
 function Skin:Apply(texture, name, x0, x1, y0, y1)
   local atlas = Atlas()
   local piece = atlas and atlas.pieces[name]
@@ -52,6 +57,12 @@ function Skin:Apply(texture, name, x0, x1, y0, y1)
     texture:SetTexture(emblem)
     texture:SetTexCoord((EMBLEM_SIZE / 2 - half) / EMBLEM_SIZE, (EMBLEM_SIZE / 2 + half) / EMBLEM_SIZE,
       EMBLEM_TOP / EMBLEM_SIZE, EMBLEM_BOTTOM / EMBLEM_SIZE)
+    return true
+  end
+  local gathered = GATHER_ICONS[name]
+  if gathered and texture then
+    texture:SetTexture(GATHER_SHEET)
+    texture:SetTexCoord(gathered / 256, (gathered + 64) / 256, 0, 1)
     return true
   end
   if not texture or not piece or piece.tiles then return false end
@@ -628,35 +639,41 @@ end
 
 -- Bars ------------------------------------------------------------------------
 
--- A progress bar: frame three-slice and a fill of one colour (grey, gold,
--- brown, red, blue or green) drawn over `fraction` of the inside.
+-- A progress bar (modules/gauge.lua): a recessed track and a fill of one colour
+-- (gold, brown, red, blue or green) drawn over `fraction` of the inside.
 function Skin:Bar(parent, width, height, colour)
   local create = GetGlobal("CreateFrame")
   local bar = create("Frame", nil, parent)
-  bar:SetWidth(width)
+  local Gauge = WF.Gauge
+  local size = height <= 10 and "small." or ""
   bar:SetHeight(height)
-  self:Slice3(bar, "bar.frame", height, "BORDER")
-  local inset = math.floor(height * 0.25 + 0.5)
-  bar.inner = width - 2 * inset
-  bar.fill = bar:CreateTexture(nil, "ARTWORK")
-  bar.fill:SetPoint("TOPLEFT", bar, "TOPLEFT", inset, -inset)
-  bar.fill:SetHeight(height - 2 * inset)
-  self:SetBar(bar, 0, colour or "gold")
+  bar.edge, bar.inset, bar.depth = height * Gauge.EDGE, height * Gauge.INSET, height * Gauge.FILL
+  bar.faces = { gold = size .. "gold", brown = size .. "wood", red = size .. "red", blue = size .. "blue", green = size .. "green" }
+  bar.track = Gauge.New(bar, size .. "track", "BORDER")
+  bar.track.area:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+  bar.fill = Gauge.New(bar, bar.faces[colour or "gold"], "ARTWORK")
+  bar.fill.area:SetPoint("TOPLEFT", bar, "TOPLEFT", bar.edge, -bar.inset)
+  self:SetBarWidth(bar, width)
+  self:SetBar(bar, 0)
   return bar
 end
 
+-- The next SetBar fits the fill to it.
+function Skin:SetBarWidth(bar, width)
+  bar:SetWidth(width)
+  bar.track:Size(width, bar:GetHeight())
+  bar.inner = width - 2 * bar.edge
+end
+
 function Skin:SetBar(bar, fraction, colour)
-  if colour and bar.colour ~= colour then
-    bar.colour = colour
-    self:Apply(bar.fill, "fill." .. colour)
-  end
+  if colour then bar.fill:Face(bar.faces[colour]) end
   if type(fraction) ~= "number" or fraction ~= fraction then fraction = 0 end
   if fraction > 1 then fraction = 1 end
   if fraction <= 0 then
     bar.fill:Hide()
     return
   end
-  bar.fill:SetWidth(bar.inner * fraction)
+  bar.fill:Size(bar.inner * fraction, bar.depth)
   bar.fill:Show()
 end
 

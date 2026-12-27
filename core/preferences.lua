@@ -21,7 +21,6 @@ local DEFINITIONS = {
   alertWins = { default = true, inherit = "alertCaptures" },
   alertLosses = { default = true, inherit = "alertCaptures" },
   alertEnemyTakes = { default = true, inherit = "alertCaptures" },
-  alertMissed = { default = true, inherit = "alertCaptures" },
   alertArmies = { default = true },
   alertBattles = { default = true },
   alertScouts = { default = true },

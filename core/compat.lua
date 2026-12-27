@@ -556,17 +556,43 @@ function Compat.QuestFilterAddLayer()
   return function(spec) return menu:AddLayer(spec) end
 end
 
--- unrealUI's Game Settings window, when it is installed and offers the calls
--- Warfront needs to add pages and to open one. Looked up on every call: the
--- load order of the two addons is never assumed. nil without unrealUI.
+-- The settings window Warfront adds its pages to: unrealUI's, or else the one
+-- the Unreal addons share (UnrealSettings), when it offers the calls Warfront
+-- needs to add pages and to open one. Looked up on every call: the load order
+-- of the addons is never assumed. The second value is true for the shared one.
+-- nil without either.
 function Compat.SettingsHost()
-  local ui = native.UnrealUI
-  if type(ui) ~= "table" or type(ui.RegisterSettingsGroup) ~= "function"
-      or type(ui.RegisterSettingsTab) ~= "function"
-      or type(ui.OpenSettingsPage) ~= "function" then
-    return nil
+  for _, name in ipairs({ "UnrealUI", "UnrealSettings" }) do
+    local ui = native[name]
+    if type(ui) == "table" and type(ui.RegisterSettingsGroup) == "function"
+        and type(ui.RegisterSettingsTab) == "function"
+        and type(ui.OpenSettingsPage) == "function" then
+      return ui, name == "UnrealSettings"
+    end
   end
-  return ui
+  return nil
+end
+
+-- The settings windows of the other Unreal addons that are installed, each
+-- with the call its own button makes. Looked up on every call.
+function Compat.SiblingSettings()
+  local list = {}
+  local quest = native.UnrealQuest
+  if type(quest) == "table" and type(quest.GetModule) == "function" then
+    local ok, settings = pcall(quest.GetModule, quest, "Settings")
+    if ok and type(settings) == "table" and type(settings.Open) == "function" then
+      list[#list + 1] = { name = "Unreal Quest", open = function() settings:Open() end }
+    end
+  end
+  local map = native.unrealMapSettings
+  if type(map) == "table" and type(map.Open) == "function" then
+    list[#list + 1] = { name = "Unreal Map", open = function() map.Open() end }
+  end
+  local home = native.UnrealHomefront
+  if type(home) == "table" and type(home.OpenSettings) == "function" then
+    list[#list + 1] = { name = "Unreal Homefront", open = function() home.OpenSettings() end }
+  end
+  return list
 end
 
 -- unrealUI's touch settings window on the mobile client: the table of what it

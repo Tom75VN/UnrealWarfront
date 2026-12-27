@@ -25,7 +25,6 @@ local KIND_PREFERENCES = {
   won = "alertWins",
   lost = "alertLosses",
   enemy = "alertEnemyTakes",
-  missed = "alertMissed",
 }
 
 function Alerts:Enabled(category, kind)

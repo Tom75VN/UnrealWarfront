@@ -5,12 +5,13 @@ local Window = WF.MainWindow
 local K = Window.Kit
 
 -- Warfront's settings. With unrealUI installed they are a Warfront category of
--- its Game Settings window (pages Settings, Map, Alerts); on the mobile client
--- they are rows of its touch settings window (modules/settings_mobile.lua).
--- Without it, or if it refuses them, they are the Settings page of the main
--- window (on mobile in the same layout). Opened by a
--- right-click on the minimap button and by /wf settings. Every choice applies
--- at once and is saved.
+-- its Game Settings window (pages Settings, Map, Alerts), drawn with its own
+-- controls; on the mobile client they are rows of its touch settings window
+-- (modules/settings_mobile.lua). Without it, the same category goes into the
+-- settings window every Unreal addon carries a copy of (libs/UnrealSettings),
+-- which lists them all, on desktop and on mobile. If refused, they are the
+-- Settings page of the main window. Opened by a right-click on the minimap
+-- button and by /wf settings. Every choice applies at once and is saved.
 local Panel = {}
 WF.SettingsPanel = Panel
 
@@ -42,9 +43,19 @@ local function ClientLanguage()
   return locale and locale.ClientDefault and locale:ClientDefault() or "enUS"
 end
 
+-- The flag before each language (media/Textures/UI/Flag, built by
+-- tools/build_language_flags.py). The path is rebuilt here, never saved.
+local FLAG_PATH = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\Flag\\WFLang"
+local FLAG_STEM = { enUS = "EnUS", frFR = "FrFR", esES = "EsES", ruRU = "RuRU", zhCN = "ZhCN" }
+
 local function LanguageChoices()
   local locale = WF.Locale
-  return locale and locale.Choices and locale:Choices() or {}
+  local choices = locale and locale.Choices and locale:Choices() or {}
+  for _, choice in ipairs(choices) do
+    local stem = FLAG_STEM[choice.value]
+    choice.icon = stem and (FLAG_PATH .. stem) or nil
+  end
+  return choices
 end
 
 local function Preference(key, fallback)
@@ -186,12 +197,6 @@ local ROWS = {
     set = function(value) SetPreference("alertEnemyTakes", value) end,
   },
   {
-    section = "alerts", kind = "checkbox", variable = "Warfront_AlertMissed", label = "Missed captures",
-    tooltip = "Show alerts for captures you missed.",
-    default = true, get = function() return Preference("alertMissed", true) end,
-    set = function(value) SetPreference("alertMissed", value) end,
-  },
-  {
     section = "alerts", kind = "checkbox", variable = "Warfront_AlertArmies", label = "Army alerts",
     tooltip = "Show alerts for enemy armies marching toward your faction.",
     default = true, get = function() return Preference("alertArmies", true) end,
@@ -297,12 +302,16 @@ Panel.ROWS = ROWS
 local UI = { PAD = 12, ROW = 24, BOX = 22, VALUE = 44, STEP = 24, CYCLE = 130, BUTTON = 20,
   TAB_WIDTH = 196, TAB_HEIGHT = 28 }
 
-local function ShowTip(control)
-  local tooltip, row = K.GetGlobal("GameTooltip"), control.row
-  tooltip:SetOwner(control, "ANCHOR_RIGHT")
+local function ShowRowTip(owner, row)
+  local tooltip = K.GetGlobal("GameTooltip")
+  tooltip:SetOwner(owner, "ANCHOR_RIGHT")
   tooltip:AddLine(WF.L(row.label), 1, 1, 1)
   tooltip:AddLine(WF.L(row.tooltip), 1, 0.82, 0, 1)
   tooltip:Show()
+end
+
+local function ShowTip(control)
+  ShowRowTip(control, control.row)
 end
 
 local function HideTip()
@@ -454,6 +463,112 @@ local function AlertRows()
   return rows
 end
 
+-- unrealUI's controls ---------------------------------------------------------
+
+local function SettingsHost()
+  local compat = WF.Compat
+  return compat and compat.SettingsHost and compat.SettingsHost() or nil
+end
+
+local HOST_WIDGETS = { "CreatePanel", "CreateLabel", "CreateSettingsLabel", "CreateSectionHeader",
+  "CreateCheckbox", "CreateSlider", "CreateDropdown", "CreateButton" }
+
+-- With unrealUI its own controls draw the settings, never Warfront's art. nil
+-- without it, or when it lacks one of them.
+local function HostUI()
+  local ui = SettingsHost()
+  if not ui then return nil end
+  for _, name in ipairs(HOST_WIDGETS) do
+    if type(ui[name]) ~= "function" then return nil end
+  end
+  return ui
+end
+
+local NATIVE = { TOP = 34, CHECK = 24, FIELD = 18, SLIDER = 62, DROPDOWN = 62, WIDTH = 220,
+  GOLD = { 1.00, 0.82, 0.00, 1.00 }, make = {} }
+
+-- unrealUI's sliders and menus take no tooltip: it is added to their own.
+function NATIVE.Tip(ui, frame, row)
+  if not frame or type(ui.PostHookScript) ~= "function" then return end
+  ui.PostHookScript(frame, "OnEnter", function() ShowRowTip(frame, row) end)
+  ui.PostHookScript(frame, "OnLeave", HideTip)
+end
+
+-- Each maker returns its control (with Paint) and the height it takes.
+function NATIVE.make.checkbox(ui, parent, row, x, y, width)
+  local control
+  control = ui.CreateCheckbox(parent, {
+    name = row.variable .. "Host", text = WF.L(row.label), textWidth = width - 20,
+    rowHover = true, rowWidth = width, rowHeight = 22,
+    onChange = function(value) Change(row, value) end,
+    onEnter = function() ShowRowTip(control.row, row) end,
+    onLeave = HideTip,
+  })
+  control.SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+  control.Paint = function() control.SetValue(row.get()) end
+  return control, NATIVE.CHECK
+end
+
+-- The sliders count whole numbers: 0.50 is shown as 50.
+function NATIVE.make.slider(ui, parent, row, x, y, width)
+  local function Units(value) return math.floor((tonumber(value) or 0) * 100 + 0.5) end
+  local control = ui.CreateSlider(parent, {
+    name = row.variable .. "Host", text = WF.L(row.label) .. " (%)", width = NATIVE.WIDTH,
+    min = Units(row.min), max = Units(row.max), step = Units(row.step), value = Units(row.get()),
+    onChange = function(value) Change(row, value / 100) end,
+  })
+  control.SetPoint("TOPLEFT", parent, "TOPLEFT", x, -(y + NATIVE.FIELD))
+  control.Paint = function()
+    -- unrealUI narrows the caption with the track: a long name needs the page.
+    if control.caption then control.caption:SetWidth(width) end
+    control.SetValue(Units(row.get()))
+  end
+  NATIVE.Tip(ui, control.thumb, row)
+  NATIVE.Tip(ui, control.track, row)
+  return control, NATIVE.SLIDER
+end
+
+function NATIVE.make.dropdown(ui, parent, row, x, y, width, widgets)
+  local label = ui.CreateSettingsLabel(parent, { inherits = "GameFontNormalSmall", color = NATIVE.GOLD,
+    width = width, height = 14 })
+  label:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+  label:SetText(WF.L(row.label))
+  table.insert(widgets, label)
+  local items = {}
+  for _, choice in ipairs(row.choices()) do
+    table.insert(items, { value = choice.value, text = choice.label, icon = choice.icon })
+  end
+  local control = ui.CreateDropdown(parent, {
+    name = row.variable .. "Host", width = NATIVE.WIDTH, items = items, value = row.get(),
+    onChange = function(value) Change(row, value) end,
+  })
+  control.SetPoint("TOPLEFT", parent, "TOPLEFT", x, -(y + NATIVE.FIELD))
+  control.Paint = function() control.SetValue(row.get()) end
+  NATIVE.Tip(ui, control.button, row)
+  return control, NATIVE.DROPDOWN
+end
+
+-- One page of unrealUI's window under its section header, the left column
+-- filled first. Returns the regions and the height used.
+function NATIVE.Page(ui, parent, title, rows, width, columns)
+  local widgets = {}
+  table.insert(widgets, ui.CreateSectionHeader(parent, { text = WF.L(title), width = width, y = -4 }))
+  local lines = math.ceil(#rows / columns)
+  local second = columns > 1 and (tonumber(ui.SETTINGS_COLUMN_X) or math.floor(width / 2)) or width
+  local y, bottom = NATIVE.TOP, NATIVE.TOP
+  for index, row in ipairs(rows) do
+    if index == lines + 1 then y = NATIVE.TOP end
+    local x = index > lines and second or 0
+    local room = columns > 1 and math.min(second - 8, width - x) or width
+    local control, height = NATIVE.make[row.kind](ui, parent, row, x, y, room, widgets)
+    Panel.controls[(Panel.tag or "") .. row.variable] = control
+    table.insert(widgets, control)
+    y = y + height
+    bottom = math.max(bottom, y)
+  end
+  return widgets, bottom
+end
+
 -- The warning shown before "Sync at login" is turned off -------------------
 
 local WEB_SYNC_OFF = {
@@ -470,26 +585,58 @@ local WEB_SYNC_OFF = {
 }
 Panel.WEB_SYNC_OFF = WEB_SYNC_OFF
 
-local function BuildWebSyncOff()
-  local skin, text = K.Skin(), WEB_SYNC_OFF
-  local parent = K.GetGlobal("UIParent")
-  local panel = skin:Panel(parent, text.title, text.WIDTH, text.HEIGHT)
+local function CloseWebSyncOff(panel, turnOff)
+  panel:Hide()
+  if turnOff then SetPreference("webSync", false) end
+  Panel:Refresh()
+end
+
+local function PlaceWebSyncOff(panel, parent)
   -- Above unrealUI's Game Settings window, which sits over every dialog strata
   -- on Android (MuMu, 2026-12-16).
   panel:SetFrameStrata("TOOLTIP")
   panel:SetPoint("CENTER", parent, "CENTER", 0, 0)
   panel:EnableMouse(true)
   panel:Hide()
+end
+
+local function BuildNativeWebSyncOff(ui)
+  local text, parent = WEB_SYNC_OFF, K.GetGlobal("UIParent")
+  local panel = ui.CreatePanel(parent, { width = text.WIDTH, height = text.HEIGHT })
+  PlaceWebSyncOff(panel, parent)
+  local title = ui.CreateLabel(panel, { inherits = "GameFontNormal", color = NATIVE.GOLD })
+  title:SetPoint("TOP", panel, "TOP", 0, -16)
+  title:SetText(WF.L(text.title))
+  local body = ui.CreateLabel(panel, { inherits = "GameFontNormalSmall", width = text.WIDTH - 32,
+    justify = "CENTER" })
+  body:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -44)
+  body:SetText(WF.L(text.body))
+  local off = ui.CreateButton(panel, { text = WF.L(text.off), width = 150, height = 24,
+    onClick = function() CloseWebSyncOff(panel, true) end })
+  off:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 16, 14)
+  local keep = ui.CreateButton(panel, { text = WF.L(text.keep), width = 150, height = 24,
+    onClick = function() CloseWebSyncOff(panel, false) end })
+  keep:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -16, 14)
+  if type(ui.StyleGameSettingsWidgets) == "function" then
+    pcall(ui.StyleGameSettingsWidgets, { off, keep }, true)
+  end
+  panel.body, panel.off, panel.keep = body, off, keep
+  return panel
+end
+
+local function BuildWebSyncOff()
+  local ui = HostUI()
+  if ui then return BuildNativeWebSyncOff(ui) end
+  local skin, text = K.Skin(), WEB_SYNC_OFF
+  local parent = K.GetGlobal("UIParent")
+  local panel = skin:Panel(parent, text.title, text.WIDTH, text.HEIGHT)
+  PlaceWebSyncOff(panel, parent)
   local body = skin:Text(panel, "GameFontHighlight", "LEFT")
   body:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -(skin.HEADER + 14))
   body:SetWidth(text.WIDTH - 32)
   body:SetText(WF.L(text.body))
   panel.body = body
-  local function Close(turnOff)
-    panel:Hide()
-    if turnOff then SetPreference("webSync", false) end
-    Panel:Refresh()
-  end
+  local function Close(turnOff) CloseWebSyncOff(panel, turnOff) end
   local off = skin:Button(panel, "red", 150, 24, function() Close(true) end)
   off:SetPoint("BOTTOMRIGHT", panel, "BOTTOM", -6, 12)
   skin:SetButton(off, text.off)
@@ -571,7 +718,7 @@ local function BuildCloudPaste()
   box:SetAutoFocus(false)
   box:EnableMouse(true)
   if box.SetMaxLetters then box:SetMaxLetters(0) end
-  if box.SetMaxBytes then box:SetMaxBytes(WF.WebSync.MAX_PASTE + 1) end
+  if box.SetMaxBytes then box:SetMaxBytes(WF.WebSync.MAX_PASTE + WF.WebSync.MAX_PARTNER + 1) end
   panel.box, panel.shown = box, shown
 
   local status = skin:Text(panel, "GameFontHighlightSmall", "CENTER")
@@ -762,6 +909,23 @@ end
 
 Window:AddTab("settings", "Settings", Page, nil, true)
 
+-- One page drawn with the controls of `ui`, its own kept under `tag`. Returns the regions, the height used and, on
+-- the general page, the button that reloads for a new language.
+function Panel.Draw(ui, parent, spec, tag, columns, width)
+  Panel.tag, Panel.controls = tag, Panel.controls or {}
+  Panel.language = Panel.language or Language()
+  width = width or ui.SETTINGS_PAGE_WIDTH
+  local widgets, y = NATIVE.Page(ui, parent, spec.title, Panel.RowsFor(spec), width, columns)
+  if spec.section ~= "general" then return widgets, y end
+  -- A new language reaches the texts already on screen after a reload.
+  local button = ui.CreateButton(parent, { text = WF.L("Reload interface"), width = 150, height = 22,
+    onClick = function() K.GetGlobal("ReloadUI")() end })
+  K.Place(button, parent, 0, -(y + K.GAP))
+  table.insert(widgets, button)
+  Panel.hostReload = button
+  return widgets, y, button
+end
+
 -- unrealUI's Game Settings window ---------------------------------------------
 
 -- The same rows as pages of a Warfront group there, in one column unless a page
@@ -781,11 +945,6 @@ local Host = {
   tries = 0,
 }
 
-local function SettingsHost()
-  local compat = WF.Compat
-  return compat and compat.SettingsHost and compat.SettingsHost() or nil
-end
-
 -- The rows of one page (Host.PAGES).
 function Panel.RowsFor(spec)
   return spec.section == "alerts" and AlertRows() or SectionRows(spec.section, spec.first)
@@ -796,34 +955,53 @@ local function BuildHostPage(spec)
   return function(parent)
     local ui = SettingsHost()
     local width = ui and tonumber(ui.SETTINGS_PAGE_WIDTH) or Host.WIDTH
-    Panel.page, Panel.tag, Panel.controls = { frame = parent }, "host:", Panel.controls or {}
-    Panel.language = Panel.language or Language()
-    local rows = Panel.RowsFor(spec)
-    local y, panel = Panel:AddSection(spec.title, rows, 0, width, DesktopShown() and spec.columns or nil)
-    local widgets = { panel }
-    if spec.section == "general" then
-      -- A new language reaches the texts already on screen after a reload.
-      local button = K.Skin():Button(parent, "red", 130, 24, function() K.GetGlobal("ReloadUI")() end)
-      K.Skin():SetButton(button, "Reload interface", true)
-      K.Place(button, parent, 0, -(y + K.GAP))
-      Panel.hostReload = button
-      widgets[#widgets + 1] = button
+    local columns = DesktopShown() and spec.columns or nil
+    local native = HostUI()
+    Panel.page = { frame = parent }
+    local widgets
+    if native then
+      widgets = Panel.Draw(native, parent, spec, "host:", columns or 1, width)
+    else
+      -- unrealUI without its controls: Warfront's own panel.
+      Panel.tag, Panel.controls = "host:", Panel.controls or {}
+      Panel.language = Panel.language or Language()
+      local y, panel = Panel:AddSection(spec.title, Panel.RowsFor(spec), 0, width, columns)
+      widgets = { panel }
+      if spec.section == "general" then
+        local skin = K.Skin()
+        local button = skin:Button(parent, "red", 130, 24, function() K.GetGlobal("ReloadUI")() end)
+        skin:SetButton(button, "Reload interface", true)
+        K.Place(button, parent, 0, -(y + K.GAP))
+        Panel.hostReload = button
+        table.insert(widgets, button)
+      end
     end
     return widgets, function() Panel:Refresh() end
   end
 end
 
--- True once the group and its pages are in unrealUI's window. A step that
--- failed is tried again later; one that went through is never repeated.
+-- True once the group and its pages are in the host's window. A step that
+-- failed is tried again later; one that went through is never repeated for the
+-- same window.
 function Host:Register()
   local ui = SettingsHost()
   if not ui then return false end
+  -- unrealUI's name can be taken after the shared window took the pages.
+  if ui ~= self.ui then self.ui, self.grouped, self.registered = ui, nil, {} end
   if not self.grouped then
     -- unrealUI lists a group registered as "warfront" as a category of its own,
     -- headed by this icon, like Unreal Quest and Unreal Map.
-    local ok, group = pcall(ui.RegisterSettingsGroup, self.GROUP, "Warfront",
-      { defaultPage = self.PAGES[1].id, icon = self.ICON })
+    local ok, group = pcall(ui.RegisterSettingsGroup, self.GROUP, "Warfront", {
+      defaultPage = self.PAGES[1].id, icon = self.ICON,
+      -- For the shared window only: the language the player chose, and where
+      -- its position is saved.
+      language = function() return Language() ~= ClientLanguage() and Language() or nil end,
+      saved = function() return WF.Storage:GetDB().settings end,
+    })
     if not ok or not group then return false end
+    if type(ui.RegisterTouchCategory) == "function" then
+      pcall(ui.RegisterTouchCategory, self.GROUP, Panel.Mobile.SharedCategory)
+    end
     self.grouped = true
   end
   for index, spec in ipairs(self.PAGES) do
@@ -838,32 +1016,35 @@ function Host:Register()
   return true
 end
 
--- Tries now, then every few seconds a limited number of times: unrealUI may
--- not be ready yet. Without it the tries just run out.
+-- Tries now, then every few seconds a limited number of times: the host may
+-- not be ready yet, or another may appear. Without one the tries just run out.
 function Host:Start()
-  if self.done then return end
-  self.done = self:Register()
+  self:Register()
   self.tries = self.tries + 1
-  if self.done or self.tries >= self.TRIES then return end
+  if self.tries >= self.TRIES then return end
   local compat = WF.Compat
   local timer = compat and compat.Global and compat.Global("C_Timer")
   if timer and timer.After then timer.After(self.WAIT, function() Host:Start() end) end
 end
 
--- Opens the Warfront page of unrealUI's window. False when it is not there.
+-- Opens the Warfront page of the host's window. False when there is none.
 function Panel:OpenInHost()
-  if not Host.done then Host.done = Host:Register() end
-  local ui = Host.done and SettingsHost()
-  if not ui then return false end
-  local ok, opened = pcall(ui.OpenSettingsPage, Host.PAGES[1].id)
-  return ok and opened and true or false
+  if not Host:Register() then return false end
+  local ok, opened = pcall(Host.ui.OpenSettingsPage, Host.PAGES[1].id)
+  if not (ok and opened) then return false end
+  -- On desktop a shared window stands under Warfront's main window.
+  local compat, main = WF.Compat, Window.frame
+  local _, shared = compat.SettingsHost()
+  if main and (shared or Host.ui.mobile) and not (compat.IsMobile and compat.IsMobile()) then main:Hide() end
+  return true
 end
 
 if WF.RegisterEvent then
   WF.RegisterEvent("PLAYER_LOGIN", function() Host:Start() end)
 end
 
--- Shows the page, or goes back to the tab shown before it.
+-- Shows the settings. Asked a second time, the page of the main window goes
+-- back to the tab shown before it.
 function Panel:Open()
   if self:OpenInHost() then return true end
   local frame = Window:Build()

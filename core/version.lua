@@ -115,10 +115,31 @@ local function ScheduleRepeat(self)
   end)
 end
 
+-- The window every Unreal addon shares (libs/UnrealSettings/Update.lua), once per newer
+-- version; it waits for a calm moment. The chat line comes with it, whatever happens.
+local function OpenWindow(version)
+  local shared = UnrealSettings
+  if type(shared) ~= "table" or type(shared.WatchUpdates) ~= "function" then return end
+  shared.WatchUpdates("warfront", {
+    version = function() return WF.version end,
+    language = function() return WF.Locale and WF.Locale:Get() end,
+    noticed = function()
+      local db = DB()
+      return db and db.updateNoticed
+    end,
+    remember = function(shown)
+      local db = DB()
+      if db then db.updateNoticed = shown end
+    end,
+  })
+  shared.AnnounceUpdate("warfront", version)
+end
+
 function Version:Warn()
   if not self.newest or self.warnedFor == self.newest then return end
   self.warnedFor = self.newest
   PrintWarning(self)
+  pcall(OpenWindow, self.newest)
   if WF.Record then WF.Record("VERSION_OUTDATED", { newest = self.newest, level = self.newestLevel }) end
   ScheduleRepeat(self)
 end

@@ -316,8 +316,10 @@ local canary = {
   target = nil, generation = 0, hearers = {}, hearerCount = 0,
 }
 -- REPLY_*: our line comes early for a player not heard yet (decision UW-0018).
+-- RETRY_*: a line that never left is tried again soon (decision UW-0041).
 local playerFaction = { JOIN_SPREAD = 30, INTERVAL = 300, SPREAD = 60,
-  REPLY_DELAY = 5, REPLY_SPREAD = 25, REPLY_GAP = 60 }
+  REPLY_DELAY = 5, REPLY_SPREAD = 25, REPLY_GAP = 60,
+  RETRY_DELAY = 15, RETRY_SPREAD = 15 }
 
 local function ChannelTarget()
   local p2p = WF.P2PTest
@@ -425,10 +427,10 @@ local function Submit(chatType, line, key, priority, onDone, target, live)
   return ok, err, delayed
 end
 
-local function SubmitChannel(line, key, priority, live)
+local function SubmitChannel(line, key, priority, live, onDone)
   local target = ChannelTarget()
   if not target or #line > CHANNEL_MAX_BYTES or Paused("CHANNEL", Now()) then return false end
-  local ok = Submit("CHANNEL", line, key and ("channel:" .. key) or nil, priority, nil, target, live)
+  local ok = Submit("CHANNEL", line, key and ("channel:" .. key) or nil, priority, onDone, target, live)
   if ok then Transport.channelSent = Transport.channelSent + 1 end
   return ok and true or false
 end
@@ -495,6 +497,18 @@ function playerFaction.Reply(now)
   if at < playerFaction.nextAt then playerFaction.nextAt = at end
 end
 
+function playerFaction.Retry(now)
+  if not playerFaction.nextAt then return end
+  local at = now + playerFaction.RETRY_DELAY + mathRandom() * playerFaction.RETRY_SPREAD
+  if at < playerFaction.nextAt then playerFaction.nextAt = at end
+end
+
+-- A line already queued may still be dropped before the client call. One
+-- replaced by a newer copy needs nothing: that copy reports for itself.
+function playerFaction.Done(ok, err, _, at)
+  if not ok and err ~= "superseded by a newer message" then playerFaction.Retry(at) end
+end
+
 local function PlayerFactionTick(now)
   if not WF.Players then return end
   local target = canary.target
@@ -507,10 +521,18 @@ local function PlayerFactionTick(now)
   local capture, storage = WF.Capture, WF.Storage
   local side = capture and capture.MyFaction and capture:MyFaction()
   local session = MySession()
-  if (side ~= "A" and side ~= "H") or not session or not storage.NextSequence then return end
+  -- Below level 5 nothing may leave: look again soon, without using a sequence.
+  if (side ~= "A" and side ~= "H") or not session or not storage.NextSequence
+      or (type(capture.LevelLocked) == "function" and capture:LevelLocked()) then
+    return playerFaction.Retry(now)
+  end
   local sequence = storage:NextSequence()
   local line = sequence and Wire("PF", session, sequence, side)
-  if line and SubmitChannel(line, "player-faction") then playerFaction.sentAt = now end
+  if line and SubmitChannel(line, "player-faction", nil, nil, playerFaction.Done) then
+    playerFaction.sentAt = now
+  else
+    playerFaction.Retry(now)
+  end
 end
 
 local function RelayClass(id, body)

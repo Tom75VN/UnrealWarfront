@@ -38,8 +38,6 @@ local LINE_GAP = MOBILE and 9 or 7
 local EDGE_GAP = MOBILE and 7 or 5 -- extra space above the first line and below the last, expanded only
 local BAR_WIDTH = MOBILE and 211 or 176
 local BAR_HEIGHT = 12
-local BAR_INSET_X = 2
-local BAR_INSET_Y = 2
 local BAR_RESPONSE = 12
 local BAR_FONT_SHRINK = 2 -- bar texts: GameFontHighlightSmall minus this, in px
 local HUD_SCALE = 0.1
@@ -76,7 +74,7 @@ local BANNER_PIECE_X, BANNER_PIECE_Y = 12, 7
 local BANNER_PIECE_W, BANNER_PIECE_H = 487, 114
 local BANNER_CAP = 196
 local FLAGS = { A = "flag.alliance", H = "flag.horde", N = "flag.neutral" }
-local RESOURCE_FILLS = { gold = "fill.gold", wood = "fill.brown", food = "fill.red" }
+local RESOURCE_FILLS = { gold = "gold", wood = "wood", food = "red" } -- of modules/gauge.lua
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -199,13 +197,13 @@ local function ShrinkFont(text)
   if text.SetShadowColor then text:SetShadowColor(0, 0, 0, 0) end
 end
 
-local function Fill(bar, piece, layer, fromRight)
-  local texture = bar:CreateTexture(nil, layer or "ARTWORK")
-  if WF.Skin then WF.Skin:Apply(texture, piece) end
-  texture:SetHeight(BAR_HEIGHT - 2 * BAR_INSET_Y)
-  texture.fillPiece = piece
-  texture.fillFromRight = fromRight
-  return texture
+-- A fill of the bar from one of its sides, a little dark under the white texts.
+local function Fill(bar, piece, side)
+  local fill = WF.Gauge.New(bar, piece, "ARTWORK", 0.8)
+  local edge = BAR_HEIGHT * WF.Gauge.EDGE
+  fill.area:SetPoint(side, bar, side, side == "LEFT" and edge or -edge, 0)
+  fill.fillPiece = piece
+  return fill
 end
 
 function HUD:Build()
@@ -288,24 +286,16 @@ function HUD:Build()
   bar:SetWidth(BAR_WIDTH)
   bar:SetHeight(BAR_HEIGHT)
   bar:SetPoint("TOP", frame, "TOP", 0, -PAD)
-  if skin then
-    self.barFrame = bar:CreateTexture(nil, "BORDER")
-    self.barFrame:SetAllPoints(bar)
-    skin:Apply(self.barFrame, "hud.bar.frame")
-  end
   self.bar = bar
-  self.inner = BAR_WIDTH - 2 * BAR_INSET_X
-  -- 1.12 has no texture sublevels: the grey base sits in a lower layer than
-  -- the faction fills, or it may be drawn over them.
-  self.neutral = Fill(bar, "fill.grey", "BACKGROUND")
-  self.neutral:SetPoint("LEFT", bar, "LEFT", BAR_INSET_X, 0)
-  self.neutral:SetWidth(self.inner)
-  self.alliance = Fill(bar, "fill.blue")
-  self.alliance:SetPoint("LEFT", bar, "LEFT", BAR_INSET_X, 0)
-  self.horde = Fill(bar, "fill.red", nil, true)
-  self.horde:SetPoint("RIGHT", bar, "RIGHT", -BAR_INSET_X, 0)
-  self.stock = Fill(bar, "fill.gold")
-  self.stock:SetPoint("LEFT", bar, "LEFT", BAR_INSET_X, 0)
+  self.inner = BAR_WIDTH - 2 * BAR_HEIGHT * WF.Gauge.EDGE
+  -- 1.12 has no texture sublevels: the track sits in a lower layer than the
+  -- fills, or it may be drawn over them. What nobody holds is left empty.
+  self.barTrack = WF.Gauge.New(bar, "track", "BORDER")
+  self.barTrack.area:SetPoint("CENTER", bar, "CENTER", 0, 0)
+  self.barTrack:Size(BAR_WIDTH, BAR_HEIGHT)
+  self.alliance = Fill(bar, "blue", "LEFT")
+  self.horde = Fill(bar, "red", "RIGHT")
+  self.stock = Fill(bar, "gold", "LEFT")
   self.stock:Hide()
   self.stockValue = NewText(bar, "GameFontHighlightSmall", "CENTER", 0.5, 100)
   self.stockValue:Hide()
@@ -630,18 +620,8 @@ local function SetFill(texture, fraction, inner)
     return
   end
   texture.wfFraction, texture.wfInner, texture.wfPiece = fraction, inner, texture.fillPiece
-  texture:SetWidth(mathMax(1, inner * fraction))
-  if WF.Skin and texture.fillPiece then
-    local piece = WF.Skin:Piece(texture.fillPiece)
-    if piece then
-      local shown = piece.w * fraction
-      if texture.fillFromRight then
-        WF.Skin:Apply(texture, texture.fillPiece, piece.w - shown, piece.w, 0, piece.h)
-      else
-        WF.Skin:Apply(texture, texture.fillPiece, 0, shown, 0, piece.h)
-      end
-    end
-  end
+  texture:Face(texture.fillPiece)
+  texture:Size(mathMax(1, inner * fraction), BAR_HEIGHT * WF.Gauge.FILL)
   SetShown(texture, true)
 end
 
@@ -755,7 +735,6 @@ function HUD:SetShares(horde, alliance)
   self.stock.barActive = nil
   SetShown(self.stock, false)
   SetShown(self.stockValue, false)
-  SetShown(self.neutral, true)
   self.alliance.barActive = true
   self.horde.barActive = true
   TargetFill(self.alliance, alliance, self.inner)
@@ -771,7 +750,7 @@ function HUD.HeldAtRest(view, mine)
   return view ~= nil and mine ~= nil and view.owner == mine and view.challenger == "-"
 end
 
--- Horde and Alliance shares of the bar (0 to 1); the rest is neutral grey.
+-- Horde and Alliance shares of the bar (0 to 1); the rest, held by nobody, is empty.
 function HUD.Shares(view)
   local p = view.progress / 1000
   if view.owner == "H" then
@@ -848,10 +827,9 @@ function HUD:Update()
     self.horde.barActive = nil
     SetShown(self.alliance, false)
     SetShown(self.horde, false)
-    SetShown(self.neutral, true)
     self.stock.barActive = true
-    -- SetFill applies this piece (and its crop) whenever it changes.
-    self.stock.fillPiece = RESOURCE_FILLS[stock.resource] or "fill.gold"
+    -- SetFill applies this piece whenever it changes.
+    self.stock.fillPiece = RESOURCE_FILLS[stock.resource] or "gold"
     TargetFill(self.stock, stock.capacity > 0 and stock.level / stock.capacity or 0, self.inner)
     SetText(self.left, "")
     SetText(self.right, "")
@@ -878,7 +856,7 @@ function HUD:Update()
       SetCrest(self.resourceRegenIcon, "icon.clock")
       SetText(self.resourceRegen, regenText)
       SetShown(self.resourceRegen, true)
-      SetCrest(self.resourceWalletIcon, "icon." .. stock.resource)
+      SetCrest(self.resourceWalletIcon, "gather." .. stock.resource)
       SetText(self.resourceWallet, data.owned .. " / " .. data.cap)
       SetShown(self.resourceWallet, true)
     else
@@ -1250,7 +1228,8 @@ function HUD:OnCloudCaptures(rows)
   return added
 end
 
--- Missed captures from the owner catch-up (decision 0149 § 1). A session-only
+-- Captures not seen live, from the owner catch-up (decision 0149 § 1), shown
+-- like the live ones (UW-0023). A session-only
 -- baseline of the registry is taken as soon as the owners are loaded (again
 -- after a campaign reset or a bucket change); every 30 s, a PEER rise of a
 -- faction owner whose key is not in the Journal is listed once, with at most
@@ -1288,7 +1267,8 @@ function HUD:SweepMissed(now, force)
   end
   local rows, history = base.rows, WF.AlertHistory
   if not rows or not history then return 0 end
-  local added, last, lastSide = 0, nil, nil
+  local mine, alerts = Capture:MyFaction(), WF.Alerts
+  local added, shown, banner = 0, 0, nil
   for id, entry in pairs(Capture.owners) do
     local was = rows[id]
     local generation = type(entry) == "table" and entry.generation
@@ -1300,15 +1280,28 @@ function HUD:SweepMissed(now, force)
         local before = was and generation == was.generation + 1 and was.owner or nil
         local verb = before == "N" and " captured the neutral place " or " captured "
         local text = "The " .. FactionName(entry.owner) .. verb .. AreaName(area) .. " (" .. AreaZone(area) .. ")."
-        history:Add("captures", text, entry.owner, "Missed capture", key, nil, true)
-        added, last, lastSide = added + 1, text, entry.owner
+        local titles, title, kind = CAPTURE_TITLES[area.type], nil, "enemy"
+        if entry.owner == mine then
+          title, kind = titles and titles[1] or "Territory captured", "won"
+        elseif mine and before == mine then
+          title, kind = titles and titles[2] or "Territory lost", "lost"
+        end
+        history:Add("captures", text, entry.owner, title, key, nil, true)
+        added = added + 1
+        -- Only the captures whose notification is on are counted on the banner.
+        if alerts and (not alerts.Enabled or alerts:Enabled("captures", kind)) then
+          shown = shown + 1
+          banner = { text = text, kind = kind, side = entry.owner,
+            title = title or (before == "N" and "Neutral place taken" or "Enemy capture") }
+        end
       end
     end
   end
-  if added > 0 and WF.Alerts then
-    local many = added > 1
-    WF.Alerts:Push("captures", many and (added .. " captures missed. See the Journal.") or last,
-      { kind = "missed", title = "Missed capture", side = not many and lastSide or nil, chat = false, history = false })
+  if banner then
+    local many = shown > 1
+    alerts:Push("captures", many and (shown .. " captures. See the Journal.") or banner.text,
+      { kind = banner.kind, title = many and "Captures" or banner.title, side = not many and banner.side or nil,
+        chat = false, history = false })
   end
   return added
 end

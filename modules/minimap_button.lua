@@ -17,6 +17,7 @@ local BUTTON_RADIUS = 5
 local FRAME_SIZE = 31
 local ICON_SIZE = 24 -- slightly under the ring so the disc fills it
 local BACKGROUND_SIZE = 20
+local SETTLE_CHECKS = 5 -- one a second after login
 local ICON_TEXTURE = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WarfrontMinimapIcon"
 local BACKGROUND = "Interface\\Minimap\\UI-Minimap-Background"
 local HIGHLIGHT = "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight"
@@ -76,6 +77,7 @@ function Button:Place(angle)
   end
   local c, s = cos(angle), sin(angle)
   local width, height = minimap:GetWidth(), minimap:GetHeight()
+  self.mapWidth, self.mapHeight = width, height
   local reachX, reachY = FALLBACK_RADIUS + BUTTON_RADIUS, FALLBACK_RADIUS + BUTTON_RADIUS
   if type(width) == "number" and type(height) == "number" and width > 0 and height > 0 then
     reachX = width / 2 + BUTTON_RADIUS
@@ -94,12 +96,30 @@ function Button:Place(angle)
   frame:SetPoint("CENTER", minimap, "CENTER", c, s)
 end
 
--- The circle/square setting can change while playing: re-place on a change.
-local function OnShapeWatch(_, elapsed)
-  Button.shapeElapsed = (Button.shapeElapsed or 0) + (elapsed or 0)
-  if Button.shapeElapsed < 1 then return end
-  Button.shapeElapsed = 0
-  if Button.frame and Button:IsSquare() ~= Button.square then Button:Place(Button:Angle()) end
+-- False while unrealUI holds the button in its grouped icons.
+function Button:OnMinimap()
+  local parent = self.frame and self.frame:GetParent()
+  return parent and parent:GetName() == "Minimap" or false
+end
+
+-- The place set during login does not always hold (after a /reload the button
+-- was back at its first spot although its angle was saved), so the saved angle
+-- is applied again on the first checks with the button on screen. Later, only
+-- when the minimap changes shape or size. Timed with GetTime: OnUpdate may get
+-- no elapsed time (scripts.onupdate_elapsed_only_via_arg1).
+local function OnPlaceWatch()
+  local now = GetTime()
+  local last = Button.watchedAt
+  if last and now >= last and now - last < 1 then return end
+  Button.watchedAt = now
+  if not Button.frame or Button.dragging or not Button:OnMinimap() then return end
+  local minimap = GetGlobal("Minimap")
+  local settling = (Button.settleChecks or 0) < SETTLE_CHECKS
+  if settling then Button.settleChecks = (Button.settleChecks or 0) + 1 end
+  if settling or Button:IsSquare() ~= Button.square
+      or minimap:GetWidth() ~= Button.mapWidth or minimap:GetHeight() ~= Button.mapHeight then
+    Button:Place(Button:Angle())
+  end
 end
 
 -- Angle of the cursor around the minimap centre, in [0, 360).
@@ -219,7 +239,7 @@ function Button:Build()
   self:Place(self:Angle())
   local watcher = create("Frame", NAME .. "ShapeWatch", frame)
   if watcher then
-    watcher:SetScript("OnUpdate", OnShapeWatch)
+    watcher:SetScript("OnUpdate", OnPlaceWatch)
     self.watcher = watcher
   end
   self:ApplyVisibility()

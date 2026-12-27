@@ -68,9 +68,7 @@ function Resources:Build()
         Place(cell, self.cellsPanel, 6 + (i - 1) * cellRoom, -23)
         cell:SetWidth(cellRoom)
         Kit.SetRoom(cell.value, cellRoom - 50)
-        local barWidth = cellRoom - 50
-        cell.bar.inner = cell.bar.inner + barWidth - cell.bar:GetWidth()
-        cell.bar:SetWidth(barWidth)
+        Skin():SetBarWidth(cell.bar, cellRoom - 50)
       end
     end)
   end

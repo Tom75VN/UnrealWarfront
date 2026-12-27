@@ -207,6 +207,7 @@ function Garrison:GetState(id)
     st.f, st.r, st.m, st.gold, st.wood = 0, 0, 0, 0, 0
     st.relayable, st.ack, st.applied, st.appliedOrder, st.lockEnd = nil, nil, {}, {}, nil
     st.authority, st.authEpoch, st.takeoverAt, st.replyAt, st.sendDue = nil, nil, nil, nil, nil
+    st.seenAt = nil
     self.dirty = true
     Record("GARRISON_WIPED", { id = id, generation = generation })
   end
@@ -457,6 +458,14 @@ function Garrison:Maintain(id, st, now)
   elseif now >= st.takeoverAt then
     self:TakeOver(st, now)
   end
+end
+
+-- Display only: true once this garrison was seen since the place changed hands.
+-- Without it, a count of zero means unknown, not empty.
+function Garrison:Known(id)
+  local st = self.states[id]
+  local _, generation = WF.Capture:GetOwner(id)
+  return st ~= nil and st.gen == generation and st.seenAt ~= nil
 end
 
 -- Reception -----------------------------------------------------------------
@@ -827,7 +836,12 @@ function Garrison:Refund(p, reserve, reason)
   reserve.pending = nil
   local name = self:Name(p.kind, p.owner)
   if CHEST_KINDS[p.kind] then
-    if WF.Economy then WF.Economy:Add(p.kind, p.count) end
+    -- What was gained since the pledge may have taken its room: the rest waits
+    -- for room too.
+    local left = p.count - (WF.Economy and WF.Economy:Add(p.kind, p.count) or 0)
+    if left > 0 and WF.Holdings and WF.Holdings:Keep(p.kind, left) then
+      Print("Your resources are full: the rest of your pledge comes back as soon as there is room.")
+    end
   elseif WF.Army:Refund(p.kind, p.count) > 0 then
     -- Units recruited since the pledge took their room: the rest waits for it.
     Print("Some units wait to join your reserve until there is room for them.")
