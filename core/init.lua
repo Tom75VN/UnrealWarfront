@@ -7,7 +7,7 @@ WF.name = "unrealWarfront"
 -- Same value as ## Version in the .toc (checked by tools/smoke.py). Every
 -- channel line carries it so older builds learn that they are outdated.
 -- Changed only by tools/release.py prepare, once per push (decision 0035).
-WF.version = "0.4.1"
+WF.version = "0.4.2"
 -- Compatibility level n of the channel line WF<n> (decision 0029): raised by any
 -- change that can make two builds disagree on the same messages, at the next
 -- tools/release.py prepare. Lines of another level are never applied.
@@ -19,6 +19,9 @@ WF.importAllies = 1
 WF.importCampaignHistory = 1
 -- Optional latest cloud captures for the Journal (decision 0144), read by the companion.
 WF.importCaptures = 1
+-- This addon shows an update of the Android app itself (modules/companion_update.lua),
+-- read by the app, which then shows no message of its own.
+WF.appNotice = 1
 
 local listeners = {}
 local registrations = {}

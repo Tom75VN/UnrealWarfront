@@ -856,7 +856,7 @@ function HUD:Update()
       SetCrest(self.resourceRegenIcon, "icon.clock")
       SetText(self.resourceRegen, regenText)
       SetShown(self.resourceRegen, true)
-      SetCrest(self.resourceWalletIcon, "gather." .. stock.resource)
+      SetCrest(self.resourceWalletIcon, "icon." .. stock.resource)
       SetText(self.resourceWallet, data.owned .. " / " .. data.cap)
       SetShown(self.resourceWallet, true)
     else

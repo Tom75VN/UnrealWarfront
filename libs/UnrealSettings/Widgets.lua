@@ -20,14 +20,14 @@
 --   RefreshSettingsPage(id), RelayoutIntegratedSettings(),
 --   GetIntegratedSettingsPageHeight(), and the controls Create...
 --
--- Widgets.lua: registry and controls. Window.lua: the desktop window. Update.lua: the
--- "new version" window, with or without unrealUI. TouchKit.lua and Touch.lua: the touch
+-- Widgets.lua: registry and controls. Window.lua: the desktop window. Like.lua: the
+-- window asking for a like. Update.lua: the "new version" window, with or without unrealUI. TouchKit.lua and Touch.lua: the touch
 -- window. Load them in that order. Nothing is drawn before the first opening. Code and
 -- art: unrealUI (MIT, LICENSE).
 -- To change it: raise VERSION, then .claude-shared/unreal_settings_sync.py.
 
 local FOLDER = "unrealWarfront"
-local VERSION = 3
+local VERSION = 4
 
 if type(UnrealSettings) ~= "table" then UnrealSettings = {} end
 local lib = UnrealSettings
@@ -47,6 +47,7 @@ local COLOR = {
   accent = { 0.96, 0.68, 0.04 },
   gold = { 1.00, 0.82, 0.00 },
   white = { 1, 1, 1 },
+  ivory = { 0.886, 0.847, 0.769 },
   dim = { 0.60, 0.60, 0.60 },
   off = { 0.50, 0.50, 0.50 },
 }
@@ -892,11 +893,16 @@ local groups, pages = lib.groups, lib.pages
 
 -- Names and versions of the known addons, unrealUI's gs.WORDMARK. Names, not
 -- text: the same in every language.
+local BRONZE = { 0.55, 0.36, 0.10 }
 local MARK = {
-  unrealquest = { title = "Unreal Quest", word = "Quest", global = "UnrealQuest", folder = "unrealQuest" },
-  unrealmap = { title = "Unreal Map", word = "Map", global = "unrealMap", folder = "unrealMap" },
-  warfront = { title = "Warfront", global = "Warfront", folder = "unrealWarfront" },
-  homefront = { title = "Homefront", word = "Homefront", folder = "unrealHomefront" },
+  unrealquest = { title = "Unreal Quest", word = "Quest", global = "UnrealQuest", folder = "unrealQuest",
+    logo = "media\\Textures\\Settings\\uQ_logo", tint = BRONZE },
+  unrealmap = { title = "Unreal Map", word = "Map", global = "unrealMap", folder = "unrealMap",
+    logo = "Media\\Textures\\UI\\uM_logo", tint = BRONZE },
+  warfront = { title = "Warfront", global = "Warfront", folder = "unrealWarfront",
+    logo = "media\\Textures\\UI\\WarfrontMinimapIcon", tint = { 0.69, 0.17, 0.13 } },
+  homefront = { title = "Homefront", word = "Homefront", folder = "unrealHomefront",
+    logo = "media\\logo", tint = { 0.55, 0.23, 0.69 } },
 }
 
 function lib.VersionOf(id)
@@ -920,6 +926,13 @@ function lib.WordMark(id)
   local title = mark and mark.title or group and group.label or id
   if mark and mark.word then return "|cffffffffUnreal|r |cfff5ae0a" .. mark.word .. "|r", title end
   return "|cfff5ae0a" .. title .. "|r", title
+end
+
+-- An addon's emblem, nil for one not known here, and its colour.
+function lib.Emblem(id)
+  local mark = MARK[id]
+  if not mark then return nil, BRONZE end
+  return "Interface\\AddOns\\" .. mark.folder .. "\\" .. mark.logo, mark.tint
 end
 
 function lib.PageTitle(group)
@@ -996,7 +1009,117 @@ function lib.FindPage(id)
 end
 
 -- For the other files of this copy.
+-- M.modernWow.metalFrame: corner cells and rails of the diamond metal sheet, all drawn at
+-- 0.12 of their size around a rectangle 5 inside the panel.
+local METAL = {
+  corners = {
+    TOPLEFT = { 16, 188, 1052, 1224 }, TOPRIGHT = { 69, 241, 1310, 1482 },
+    BOTTOMLEFT = { 16, 188, 581, 753 }, BOTTOMRIGHT = { 69, 241, 839, 1011 },
+  },
+  corner = 20.64, shift = 1.24, inset = 5, reach = 19.4,
+  top = { 64, 448, 304, 356 }, bottom = { 64, 448, 159, 211 }, rail = 6.24,
+  left = { 38, 98, 1190, 1280 }, right = { 159, 219, 1450, 1540 }, post = 7.2,
+}
+
+-- The housing of the update and like windows.
+local function Metal(panel)
+  local sheet, inset, reach = SHEET.diamond, METAL.inset, METAL.reach
+  local fill = Fill(panel, "BACKGROUND", 0.03, 0.03, 0.03, 0.78)
+  fill:SetPoint("TOPLEFT", panel, "TOPLEFT", inset, -inset)
+  fill:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -inset, inset)
+  local point, cell
+  for point, cell in pairs(METAL.corners) do
+    local x = string.find(point, "LEFT") and -METAL.shift or METAL.shift
+    local y = string.find(point, "TOP") and METAL.shift or -METAL.shift
+    Piece(panel, "BORDER", sheet, cell, METAL.corner, METAL.corner):SetPoint(point, panel, point, x, y)
+  end
+  local rail, post = METAL.rail / 2, METAL.post / 2
+  local edge = Piece(panel, "BORDER", sheet, METAL.top, nil, METAL.rail)
+  edge:SetPoint("TOPLEFT", panel, "TOPLEFT", reach, rail - inset)
+  edge:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -reach, rail - inset)
+  edge = Piece(panel, "BORDER", sheet, METAL.bottom, nil, METAL.rail)
+  edge:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", reach, inset - rail)
+  edge:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -reach, inset - rail)
+  edge = Piece(panel, "BORDER", sheet, METAL.left, METAL.post)
+  edge:SetPoint("TOPLEFT", panel, "TOPLEFT", inset - post, -reach)
+  edge:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", inset - post, reach)
+  edge = Piece(panel, "BORDER", sheet, METAL.right, METAL.post)
+  edge:SetPoint("TOPRIGHT", panel, "TOPRIGHT", post - inset, -reach)
+  edge:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", post - inset, reach)
+end
+
+-- Breaks `text` between its words: the client's own wrapping cuts them in two. Text
+-- without spaces (Chinese) is left to the client. Returns the line count.
+local function Wrap(label, text, room)
+  local function Width(value)
+    label:SetText(value)
+    return Number(label, "GetStringWidth") or 0
+  end
+  local done, line, count, from = "", "", 1, 1
+  while true do
+    local space = string.find(text, " ", from, true)
+    local word = string.sub(text, from, (space or string.len(text) + 1) - 1)
+    if Width(word) > room then
+      count = math.ceil(Width(text) / room)
+      label:SetWidth(room)
+      return count
+    end
+    local longer = line == "" and word or line .. " " .. word
+    if line ~= "" and Width(longer) > room then
+      done, line, count = done .. line .. "\n", word, count + 1
+    else
+      line = longer
+    end
+    if not space then break end
+    from = space + 1
+  end
+  label:SetText(done .. line)
+  return count
+end
+
+local function Picture(parent, path, size, point, x, y)
+  local picture = parent:CreateTexture(nil, "ARTWORK")
+  picture:SetTexture(path)
+  picture:SetWidth(size)
+  picture:SetHeight(size)
+  picture:SetPoint(point, parent, "TOPLEFT", x, y)
+  return picture
+end
+
+-- `color` from the left, fading from `left` to `right`.
+local function Fade(strip, color, left, right)
+  local r, g, b = color[1], color[2], color[3]
+  if not strip.SetGradientAlpha
+      or not pcall(strip.SetGradientAlpha, strip, "HORIZONTAL", r, g, b, left, r, g, b, right) then
+    strip:SetVertexColor(r, g, b, (left + right) / 2)
+  end
+end
+
+-- The top of the update and like windows: a band of the addon's colour, `inset` inside the
+-- border, with its emblem. Returns the function that gives it an addon by its id.
+local function Header(panel, width, height, inset, emblem, x, y, layer)
+  local function Strip(wide, high, top)
+    local strip = panel:CreateTexture(nil, layer or "ARTWORK")
+    strip:SetTexture(WHITE_TEXTURE)
+    strip:SetWidth(wide)
+    strip:SetHeight(high)
+    strip:SetPoint("TOPLEFT", panel, "TOPLEFT", inset, top)
+    return strip
+  end
+  local inside = width - 2 * inset
+  local band = Strip(inside * 0.85, height - inset, -inset)
+  Fade(Strip(inside, 1, -height), { 1.00, 0.77, 0.29 }, 0.6, 0.15)
+  local picture = Picture(panel, nil, emblem, "TOPLEFT", x, y)
+  return function(id)
+    local logo, tint = lib.Emblem(id)
+    Fade(band, tint, 0.62, 0)
+    if logo then picture:SetTexture(logo) end
+    Show(picture, logo ~= nil)
+  end
+end
+
 lib.draw = {
   COLOR = COLOR, Read = Read, Number = Number, Show = Show, Frame = Frame, SetCell = SetCell,
-  Piece = Piece, Fill = Fill, Label = Label, AttachDrag = AttachDrag,
+  Piece = Piece, Fill = Fill, Label = Label, AttachDrag = AttachDrag, Metal = Metal,
+  Wrap = Wrap, Picture = Picture, Header = Header,
 }

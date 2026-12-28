@@ -32,7 +32,7 @@ Window.Guide = Guide
 -- The game loop for new players, one card per mechanic; the numbers come from
 -- the modules that own them.
 local function GuideSteps()
-  local stock, army, scout, capture = WF.Stock, WF.Army, WF.Scout, WF.Capture
+  local stock, army, scout = WF.Stock, WF.Army, WF.Scout
   return {
     { "Gather", "guide.gather", "In a Gold Mine, Forest or Farm, PvP flag on: +" .. stock.GATHER_AMOUNT
       .. " every " .. stock.GATHER_TICK .. "s. Stocks are shared and refill slowly." },
@@ -45,8 +45,8 @@ local function GuideSteps()
       .. math.floor(scout.DISCOVERY / 60) .. " minutes." },
     { "Attack", "guide.attack", "Pick a found target, choose units within your Assault Capacity and send them. They never come back." },
     { "Conquer", "guide.conquer", "Only Strongholds on your faction's front. Take every Outpost of the zone to open a "
-      .. math.floor((WF.Front and WF.Front.WINDOW or 10800) / 3600) .. "-hour siege, scout it, then " .. capture.SIEGE_ATTACKERS
-      .. " players stand inside. A garrison slows it, never blocks it." },
+      .. math.floor((WF.Front and WF.Front.WINDOW or 10800) / 3600) .. "-hour siege, scout it, then stand inside."
+      .. " A garrison slows it, never blocks it." },
     { "A living world", "icon.warning", "The war moves as players play; news can arrive late. Optional: the Warfront Companion keeps your map fresher." },
   }
 end

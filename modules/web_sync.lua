@@ -739,6 +739,11 @@ local function AppAnswer(paused)
   local ack = type(cloud) == "table" and cloud.ack
   local replied = type(ack) == "table" and ack.secret == state.secret and ack.n == state.n
   Record("WEB_SYNC_APP", { result = paused and "pause" or replied and "reply" or "none" })
+  local update = WF.CompanionUpdate
+  if replied and update then
+    local ok, err = pcall(update.Heard, update)
+    if not ok then WF.RecordError("CompanionUpdate:Heard", err) end
+  end
 end
 
 local function WatchReturn()

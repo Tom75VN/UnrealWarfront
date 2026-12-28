@@ -453,7 +453,7 @@ function Territory:Build()
   self.banner = FRONT.Banner(panel)
   -- Companion download (decision 0046), left of the banner while it would help.
   self.companionGet = NewButton(panel, "red", 150, 22, "Get the Companion", function()
-    if WF.CompanionDownload then WF.CompanionDownload:Toggle() end
+    if WF.CompanionDownload then WF.CompanionDownload:Click() end
   end)
   Place(self.companionGet, panel, 10, -5)
   self.companionGet:Hide()
@@ -552,7 +552,7 @@ function SyncDrawer:BuildPanel(parent)
   -- Optional companion (decision 0046): its state, and a tip when it would help.
   self.companion = NewText(panel, "GameFontHighlightSmall", 334, -68, 260)
   self.companionGet = NewButton(panel, "red", 84, 18, "Download", function()
-    if WF.CompanionDownload then WF.CompanionDownload:Toggle() end
+    if WF.CompanionDownload then WF.CompanionDownload:Click() end
   end)
   Place(self.companionGet, panel, CONTENT_WIDTH - 92, -65)
   self.companionGet:Hide()
@@ -1086,7 +1086,10 @@ function Territory:Update(now)
   end)
   SortByPlayerDistance(self.poiIds, count, PlayerDistanceContext())
   local download, companion = WF.CompanionDownload, WF.Companion
-  Show(self.companionGet, download ~= nil and download.Wanted() and not companion:HintHidden())
+  if download then
+    download.Offer(self.companionGet, download.Wanted() and not companion:HintHidden(),
+      "Get the Companion", "Update the Companion")
+  end
   self:UpdateFronts(now)
   self:UpdateNetwork()
   -- Two sections, each still sorted by distance: this zone, then the others.
@@ -1244,7 +1247,8 @@ function SyncDrawer:Update(now)
   local companion = WF.Companion
   local download = WF.CompanionDownload
   local wanted = download ~= nil and download.Wanted()
-  Show(self.companionGet, wanted)
+  local due = download ~= nil and download.Offer(self.companionGet, wanted, "Download", "Update")
+  wanted = wanted or due
   local room = self.room and (self.room - (wanted and 100 or 0)) or (wanted and 176 or 260)
   if self.room and self.version.room ~= room then Kit.SetRoom(self.version, room) end
   local version = WF.Version and WF.Version:Text()
@@ -1255,7 +1259,9 @@ function SyncDrawer:Update(now)
     SetText(self.version, "Addon version: " .. tostring(WF.version) .. Paint("DIM", ", no newer version seen"))
   end
   if companion and companion.Helping then
-    if companion:Helping() then
+    if due then
+      FitText(self.companion, "Companion: " .. Paint("GOLD", WF.L("update available")), room)
+    elseif companion:Helping() then
       FitText(self.companion, "Companion: " .. Paint("GOOD", "in use"), room)
     elseif companion:ShownHint(now) then
       FitText(self.companion, "Companion: " .. Paint("GOLD", WF.L("recommended")) .. Paint("DIM", " (optional)"), room)

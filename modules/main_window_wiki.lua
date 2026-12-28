@@ -348,16 +348,16 @@ P.siege = { title = "Stronghold sieges", build = function()
     "- your faction's target, siege running;",
     "- every Outpost of the zone held;",
     "- a {scouting} in the last hour (enemy-held only);",
-    "- 1 attacker inside (neutral) or " .. cap.SIEGE_ATTACKERS .. " (enemy).",
+    "- at least 1 attacker inside, more than the defenders.",
     "The War tab checks each one.",
     "# Capture",
     "- " .. Time(cap.SETTLEMENT_DURATION) .. " to " .. Time(cap.SETTLEMENT_MAX_DURATION) .. " by garrison; never blocked by it.",
-    "- Lone attacker, empty enemy Stronghold: frozen.",
+    "- As many attackers as defenders: frozen.",
     "- Nobody inside: slow return; open until the siege ends.",
     "- Taken: garrison, level and {warchest|War Chest} reset. Held: the besieger's Outposts turn neutral.",
     "# Armies and gifts",
     "- {attacks|Armies} may attack it only during its siege.",
-    "- No unit gifts while " .. cap.SIEGE_ATTACKERS .. " attackers are inside, a battle waits, or one killed defenders"
+    "- No unit gifts while " .. WF.Garrison.SIEGE_ATTACKERS .. " attackers are inside, a battle waits, or one killed defenders"
       .. " in the last 5 min. Gold and wood: blocked only during a capture.",
   }
 end }

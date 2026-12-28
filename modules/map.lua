@@ -78,7 +78,7 @@ Map.RESOURCE_TYPES = {
 
 -- Every POI picture comes from one 512 x 512 RLE atlas of 72 px cells (this
 -- client draws large uncompressed TGA atlases as diagonal bands). Active rows:
--- War Camp, Outpost, Settlement levels 1 to 3, resources, capital. Columns:
+-- War Camp, Outpost, Settlement levels 1 to 3, old resources (not drawn), capital. Columns:
 -- 0 neutral, 1 half Horde, 2 Horde, 3 half Alliance, 4 Alliance.
 local POI_ICON_ATLAS = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\Icons\\WFPOIIconAtlas"
 local POI_ICON_ATLAS_SIZE = 512
@@ -95,11 +95,13 @@ Map.POI_ICON_ROWS = {
   FARM = 5,
 }
 
--- Resource POIs have one permanent picture each, packed onto their shared row.
-Map.POI_ICON_RESOURCE_COLUMNS = {
-  GOLD_MINE = 0,
-  FOREST = 1,
-  FARM = 2,
+-- Resource POIs have one permanent picture each, the one of Unreal Homefront:
+-- left edge on the 512 x 64 sheet of tools/build_gather_icons.py, 64 px wide.
+Map.RESOURCE_ICON_SHEET = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\Icons\\WFHomefrontIcons"
+Map.RESOURCE_ICON_X = {
+  GOLD_MINE = 224,
+  FOREST = 296,
+  FARM = 368,
 }
 
 Map.POI_ICON_STATES = { [0] = "neutral", [1] = "half_horde", [2] = "horde", [3] = "half_alliance", [4] = "alliance" }
@@ -127,13 +129,11 @@ Map.POI_ICON_ART_X = {
 function Map.GetIcon(poiType, colorKey, column, level)
   local row = Map.POI_ICON_ROWS[poiType]
   if not row then return nil end
-  if Map.RESOURCE_TYPES[poiType] then
-    column = Map.POI_ICON_RESOURCE_COLUMNS[poiType] or 0
-  else
-    column = column or Map.POI_ICON_COLUMNS[colorKey or ""] or 0
-    if not Map.POI_ICON_STATES[column] then column = 0 end
-    if poiType == "SETTLEMENT" then row = row + mathMax(1, mathMin(3, level or 1)) - 1 end
-  end
+  local x = Map.RESOURCE_ICON_X[poiType]
+  if x then return Map.RESOURCE_ICON_SHEET, x / 512, (x + 64) / 512, 0, 1, 64, 64 end
+  column = column or Map.POI_ICON_COLUMNS[colorKey or ""] or 0
+  if not Map.POI_ICON_STATES[column] then column = 0 end
+  if poiType == "SETTLEMENT" then row = row + mathMax(1, mathMin(3, level or 1)) - 1 end
   local cell = POI_ICON_CELL / POI_ICON_ATLAS_SIZE
   local left, top = column * cell, row * cell
   return POI_ICON_ATLAS, left, left + cell, top, top + cell, POI_ICON_CELL, POI_ICON_CELL
@@ -143,6 +143,7 @@ end
 -- GetIcon, then the share of the picture's width they cover. nil for a type
 -- without it.
 function Map.GetIconFill(poiType, column, level, fraction, fromRight)
+  if Map.RESOURCE_ICON_X[poiType] then return nil end
   local path, left, right, top, bottom = Map.GetIcon(poiType, nil, column, level)
   if not path then return nil end
   local art = Map.POI_ICON_ART_X[math.floor(top * POI_ICON_ATLAS_SIZE / POI_ICON_CELL + 0.5)]

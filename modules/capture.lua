@@ -65,8 +65,9 @@ local WAR_CAMP_DURATION = 180
 -- accepted durations are ceil(180 * 0.65) and ceil(600 * 0.65).
 local OUTPOST_MIN_DURATION = 117
 local SETTLEMENT_MIN_DURATION = 390
--- A Settlement attempt needs two attackers to open and to advance.
-local SIEGE_ATTACKERS = 2
+-- A held Settlement needs one attacker to open and to advance, like a neutral
+-- one (decision UW-0043). Up to 0.4.1 it needed two; only the authority applies it.
+local SIEGE_ATTACKERS = 1
 -- A capital attempt needs five (decision 0103 § 2).
 local CAPITAL_ATTACKERS = 5
 -- Plausibility bound: the fastest attempt, an Outpost at the full Front
@@ -675,9 +676,9 @@ function Capture:SettlementQuiet(id, now)
   return self:SiegeBlocked(id, "H", now) ~= nil and self:SiegeBlocked(id, "A", now) ~= nil
 end
 
--- Mode and direction of a Settlement's bar (decisions 0053, 0065 and 0100).
--- A neutral Settlement needs one attacker; a held one needs two. During an
--- attempt, the same threshold advances it, a smaller attacking force freezes,
+-- Mode and direction of a Settlement's bar (decisions 0053, 0100 and UW-0043).
+-- A Settlement needs one attacker, a capital five. During an attempt, the
+-- same threshold advances it, a smaller attacking force freezes,
 -- defenders ahead push back at full speed, a non-zero tie freezes, and an
 -- empty area returns.
 function Capture:SiegeMode(id, st, nH, nA, now)
@@ -3171,8 +3172,9 @@ function Capture:Remaining(view)
   return nil
 end
 
--- A Settlement attempt held by one attacker, or a capital attempt held by
--- fewer than five, with no defender (decisions 0053, 0103).
+-- A Settlement attempt held by one attacker under an authority up to 0.4.1
+-- (UW-0043), or a capital attempt held by fewer than five, with no defender
+-- (decision 0103).
 local function Frozen(view)
   if not view.siege or view.mode ~= "C" or view.challenger == "-" then return false end
   local attackers = view.challenger == "H" and view.nH or view.nA

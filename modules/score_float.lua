@@ -133,7 +133,7 @@ end
 
 -- False when the resource has no icon (the amount then shows alone).
 local function ApplyIcon(icon, resource)
-  return WF.Skin and WF.Skin:Apply(icon, "gather." .. resource) or false
+  return WF.Skin and WF.Skin:Apply(icon, "icon." .. resource) or false
 end
 
 -- key merges lines; resource is set only for a gathering line.

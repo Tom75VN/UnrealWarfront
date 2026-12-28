@@ -47,6 +47,24 @@ function Download.Wanted()
   return Download.Available() and companion ~= nil and not companion:Helping()
 end
 
+-- The buttons of the main window: the update of an outdated app, else the links.
+function Download:Click()
+  local update = WF.CompanionUpdate
+  if update and update:Due() then update:Get() else self:Toggle() end
+end
+
+-- Shows such a button when it helps, under the name that fits.
+function Download.Offer(button, wanted, label, updateLabel)
+  local update = WF.CompanionUpdate
+  local due = update ~= nil and update:Due()
+  if button.due ~= due then
+    button.due = due
+    WF.Skin:SetButton(button, due and updateLabel or label)
+  end
+  if due or wanted then button:Show() else button:Hide() end
+  return due
+end
+
 -- Opens this platform's installer in the device's browser.
 function Download.Open()
   local web = WF.WebSync

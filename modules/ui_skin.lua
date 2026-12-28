@@ -42,10 +42,10 @@ local FACTION_EMBLEMS = {
 }
 local EMBLEM_TOP, EMBLEM_BOTTOM, EMBLEM_SIZE = 6, 58, 64
 
--- What is gathered, over the character and in the capture panel only: the icons of Unreal
--- Homefront (tools/build_gather_icons.py). The window keeps icon.gold, icon.food and icon.wood.
-local GATHER_SHEET = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\UI\\WFGatherIcons"
-local GATHER_ICONS = { ["gather.gold"] = 8, ["gather.food"] = 80, ["gather.wood"] = 152 }   -- left, of 256; 64 wide
+-- Resources are drawn everywhere with the icons of Unreal Homefront
+-- (tools/build_gather_icons.py), not with the atlas pieces of the same names.
+local RESOURCE_SHEET = "Interface\\AddOns\\unrealWarfront\\media\\Textures\\Icons\\WFHomefrontIcons"
+local RESOURCE_ICONS = { ["icon.gold"] = 8, ["icon.food"] = 80, ["icon.wood"] = 152 }   -- left, of 512; 64 wide
 
 function Skin:Apply(texture, name, x0, x1, y0, y1)
   local atlas = Atlas()
@@ -59,10 +59,10 @@ function Skin:Apply(texture, name, x0, x1, y0, y1)
       EMBLEM_TOP / EMBLEM_SIZE, EMBLEM_BOTTOM / EMBLEM_SIZE)
     return true
   end
-  local gathered = GATHER_ICONS[name]
-  if gathered and texture then
-    texture:SetTexture(GATHER_SHEET)
-    texture:SetTexCoord(gathered / 256, (gathered + 64) / 256, 0, 1)
+  local resource = RESOURCE_ICONS[name]
+  if resource and texture then
+    texture:SetTexture(RESOURCE_SHEET)
+    texture:SetTexCoord(resource / 512, (resource + 64) / 512, 0, 1)
     return true
   end
   if not texture or not piece or piece.tiles then return false end

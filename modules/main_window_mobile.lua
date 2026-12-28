@@ -645,7 +645,7 @@ function M.SyncPanel(parent)
   sync.version = Label(panel,nil,right+32,-30,col-44,20,false,"LEFT",T.TEXT*D)
   sync.companion = Label(panel,nil,right+32,-56,col-44,20,false,"LEFT",T.TEXT*D)
   sync.companionGet = Control(panel,right+col-99,-44,94,36,"Download",function()
-    if WF.CompanionDownload then WF.CompanionDownload:Toggle() end
+    if WF.CompanionDownload then WF.CompanionDownload:Click() end
   end)
   sync.companionGet:Hide()
   sync.room = col-44
@@ -715,7 +715,7 @@ function M.Territory(t, spec)
   t.banner.note.wraps = false
   BannerNote(t,w)
   t.companionGet = Control(panel,8,-2,160,35,"Get the Companion",function()
-    if WF.CompanionDownload then WF.CompanionDownload:Toggle() end
+    if WF.CompanionDownload then WF.CompanionDownload:Click() end
   end)
   t.companionGet:Hide()
   t.siegeDriver = Frame(panel,1,1)

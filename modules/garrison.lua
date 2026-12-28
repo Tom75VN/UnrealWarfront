@@ -61,9 +61,11 @@ local RESULTS = {
   L = "reinforcements are blocked by an attack (enemies inside, final approach, battle or post-combat lock)",
 }
 -- Attackers inside a held Settlement that block unit pledges during its siege.
+-- Not Capture.SIEGE_ATTACKERS: one attacker captures but never blocks (UW-0043).
 local SIEGE_ATTACKERS = 2
 local PLACE_NAMES = { OUTPOST = "Outpost", SETTLEMENT = "Stronghold" }
 
+Garrison.SIEGE_ATTACKERS = SIEGE_ATTACKERS
 Garrison.OUTPOST_CAPACITY = OUTPOST_CAPACITY
 Garrison.SETTLEMENT_CAPACITY = SETTLEMENT_CAPACITY
 Garrison.LEVEL_GOLD = LEVEL_GOLD
@@ -292,8 +294,8 @@ function Garrison:ContestedFor(area, units, now)
 end
 
 -- During a Settlement's three-hour siege (decision 0082), unit pledges are
--- blocked while the attackers it requires stand inside: two against a held
--- Settlement, so one alone never blocks. Outside the window enemy presence
+-- blocked while two attackers stand inside a held Settlement; one alone never
+-- blocks, though it can capture (UW-0043). Outside the window enemy presence
 -- changes nothing. Returns the reason or nil.
 function Garrison:SiegePressure(id, owner, now)
   local front, capture = WF.Front, WF.Capture

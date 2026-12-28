@@ -37,27 +37,27 @@ local MAX_LENGTH = 24
 local TEXT = {
   enUS = {
     NEW = "A new version is available.", YOURS = "Your version: %s", LATEST = "New version: %s",
-    HOWTO = "Update %s from the launcher.", OK = "OK",
+    HOWTO = "Update %s from the launcher.", CLOSE = "Close",
     CHAT = "version |cffffff00%s|r is available (you have %s). Update it from the launcher.",
   },
   frFR = {
     NEW = "Une nouvelle version est disponible.", YOURS = "Votre version : %s", LATEST = "Nouvelle version : %s",
-    HOWTO = "Mettez %s a jour depuis le launcher.", OK = "OK",
+    HOWTO = "Mettez %s a jour depuis le launcher.", CLOSE = "Fermer",
     CHAT = "la version |cffffff00%s|r est disponible (vous avez la %s). Mettez-le a jour depuis le launcher.",
   },
   esES = {
     NEW = "Hay una nueva version disponible.", YOURS = "Tu version: %s", LATEST = "Nueva version: %s",
-    HOWTO = "Actualiza %s desde el launcher.", OK = "OK",
+    HOWTO = "Actualiza %s desde el launcher.", CLOSE = "Cerrar",
     CHAT = "la version |cffffff00%s|r esta disponible (tienes la %s). Actualizalo desde el launcher.",
   },
   ruRU = {
     NEW = "Доступна новая версия.", YOURS = "Ваша версия: %s", LATEST = "Новая версия: %s",
-    HOWTO = "Обновите %s в лаунчере.", OK = "ОК",
+    HOWTO = "Обновите %s в лаунчере.", CLOSE = "Закрыть",
     CHAT = "доступна версия |cffffff00%s|r (у вас %s). Обновите аддон в лаунчере.",
   },
   zhCN = {
     NEW = "有新版本可用。", YOURS = "当前版本：%s", LATEST = "新版本：%s",
-    HOWTO = "请在启动器中更新 %s。", OK = "确定",
+    HOWTO = "请在启动器中更新 %s。", CLOSE = "关闭",
     CHAT = "新版本 |cffffff00%s|r 已发布（当前版本 %s）。请在启动器中更新。",
   },
 }
@@ -116,45 +116,34 @@ local window
 local function Close() window.panel:Hide() end
 
 -- unrealUI's update window (its modules/updatepopup.lua and mobile/updatepopup.lua), same
--- sizes, art and texts: gap above each line, in gaps, and whether it is gold.
-local LINES = { { 1 }, { 1 }, { 0.3, true }, { 1 } }
-
--- M.modernWow.metalFrame: corner cells and rails of the diamond metal sheet, all drawn at
--- 0.12 of their size around a rectangle 5 inside the panel.
-local METAL = {
-  corners = {
-    TOPLEFT = { 16, 188, 1052, 1224 }, TOPRIGHT = { 69, 241, 1310, 1482 },
-    BOTTOMLEFT = { 16, 188, 581, 753 }, BOTTOMRIGHT = { 69, 241, 839, 1011 },
-  },
-  corner = 20.64, shift = 1.24, inset = 5, reach = 19.4,
-  top = { 64, 448, 304, 356 }, bottom = { 64, 448, 159, 211 }, rail = 6.24,
-  left = { 38, 98, 1190, 1280 }, right = { 159, 219, 1450, 1540 }, post = 7.2,
+-- sizes, art and texts: a band with the addon's emblem, its name and the first line; the
+-- two versions beside an arrow, the new one gold; then what to do.
+local DESKTOP = {
+  width = 440, height = 270, band = 88, inset = 8, emblem = 56, emblemX = 24, emblemY = -20,
+  textX = 92, textRight = 16, title = -38, lines = { -60, -121, -139, -188 },
+  icon = 36, iconX = 34, iconY = -130,
+}
+-- Reference units of a 1500x800 screen.
+local TOUCH = {
+  width = 760, height = 462, band = 132, emblem = 84, emblemX = 36, emblemY = -26,
+  textX = 148, textRight = 32, title = -48, lines = { -90, -176, -216, -294 },
+  icon = 68, iconX = 44, iconY = -196,
 }
 
-local function BuildMetal(panel)
-  local sheet, inset, reach = lib.SHEET.diamond, METAL.inset, METAL.reach
-  local fill = draw.Fill(panel, "BACKGROUND", 0.03, 0.03, 0.03, 0.78)
-  fill:SetPoint("TOPLEFT", panel, "TOPLEFT", inset, -inset)
-  fill:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -inset, inset)
-  local point, cell
-  for point, cell in pairs(METAL.corners) do
-    local x = string.find(point, "LEFT") and -METAL.shift or METAL.shift
-    local y = string.find(point, "TOP") and METAL.shift or -METAL.shift
-    draw.Piece(panel, "BORDER", sheet, cell, METAL.corner, METAL.corner):SetPoint(point, panel, point, x, y)
+-- Title(), Line(gold, index): new labels. `k`: the size of a unit.
+local function BuildContent(panel, size, k, inset, layer, Title, Line)
+  local lines, i = {}
+  local mark = draw.Header(panel, size.width * k, size.band * k, inset, size.emblem * k,
+    size.emblemX * k, size.emblemY * k, layer)
+  draw.Picture(panel, lib.MEDIA .. "unrealsettings-update", size.icon * k, "LEFT", size.iconX * k, size.iconY * k)
+  local title = Title()
+  title:SetPoint("LEFT", panel, "TOPLEFT", size.textX * k, size.title * k)
+  for i = 1, table.getn(size.lines) do
+    lines[i] = Line(i)
+    lines[i]:SetPoint("LEFT", panel, "TOPLEFT", size.textX * k, size.lines[i] * k)
   end
-  local rail, post = METAL.rail / 2, METAL.post / 2
-  local edge = draw.Piece(panel, "BORDER", sheet, METAL.top, nil, METAL.rail)
-  edge:SetPoint("TOPLEFT", panel, "TOPLEFT", reach, rail - inset)
-  edge:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -reach, rail - inset)
-  edge = draw.Piece(panel, "BORDER", sheet, METAL.bottom, nil, METAL.rail)
-  edge:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", reach, inset - rail)
-  edge:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -reach, inset - rail)
-  edge = draw.Piece(panel, "BORDER", sheet, METAL.left, METAL.post)
-  edge:SetPoint("TOPLEFT", panel, "TOPLEFT", inset - post, -reach)
-  edge:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", inset - post, reach)
-  edge = draw.Piece(panel, "BORDER", sheet, METAL.right, METAL.post)
-  edge:SetPoint("TOPRIGHT", panel, "TOPRIGHT", post - inset, -reach)
-  edge:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", post - inset, reach)
+  return { panel = panel, title = title, lines = lines, Mark = mark,
+    room = (size.width - size.textX - size.textRight) * k }
 end
 
 local function BuildClose(panel)
@@ -192,25 +181,23 @@ local function BuildPanel(width, height)
 end
 
 local function BuildDesktop()
-  local panel, lines, i = BuildPanel(368, 196), {}
-  BuildMetal(panel)
-  local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOP", panel, "TOP", 0, -20)
-  local previous = title
-  for i = 1, table.getn(LINES) do
-    local template = LINES[i][2] and "GameFontNormal" or "GameFontHighlight"
-    lines[i] = Label(panel, template, nil, "", 324, "CENTER")
-    lines[i]:SetPoint("TOP", previous, "BOTTOM", 0, -LINES[i][1] * 12)
-    previous = lines[i]
-  end
-  local button = lib.CreateButton(panel, { name = NAME .. "OK", width = 150, height = 30, onClick = Close })
-  button:SetPoint("BOTTOM", panel, "BOTTOM", 0, 18)
+  local panel = BuildPanel(DESKTOP.width, DESKTOP.height)
+  draw.Metal(panel)
+  local built = BuildContent(panel, DESKTOP, 1, DESKTOP.inset, nil,
+    function() return Label(panel, "GameFontNormalLarge") end,
+    function(i)
+      if i == 3 then return Label(panel, "GameFontNormal") end
+      return Label(panel, "GameFontHighlight", i < 4 and COLOR.ivory or nil)
+    end)
+  local button = lib.CreateButton(panel, { name = NAME .. "OK", width = 200, height = 34, onClick = Close })
+  button:SetPoint("BOTTOM", panel, "BOTTOM", 0, 16)
   -- White whatever the state, unlike the other red buttons: a label of its own.
   button.label:Hide()
   local label = Label(button, "GameFontNormal", COLOR.white, "", nil, "CENTER")
   label:SetPoint("CENTER", button, "CENTER", 0, 0)
   BuildClose(panel)
-  return { panel = panel, title = title, lines = lines, button = label }
+  built.button = label
+  return built
 end
 
 -- FontString:SetFont can draw larger than a font object at the same number: the factor is
@@ -233,7 +220,6 @@ local function FontFactor(panel)
   return path, factor
 end
 
--- Reference units of a 1500x800 screen.
 local function BuildTouch()
   local Client = lib.TouchKit
   local scale = Number(UIParent, "GetEffectiveScale") or 1
@@ -241,26 +227,21 @@ local function BuildTouch()
   if scale <= 0 then scale = 1 end
   local k = math.min(width / 1500, height / 800) / scale
   local light, gold, ink = { 0.96, 0.92, 0.82 }, { 1, 0.82, 0 }, { 0.20, 0.12, 0.04 }
-  local panel, lines, i = BuildPanel(700 * k, 440 * k), {}
+  local panel = BuildPanel(TOUCH.width * k, TOUCH.height * k)
   local path, factor = FontFactor(panel)
   Client.LayFrameArt(Client.BuildFrameArt(panel, "ARTWORK", "Content_Tile"), panel, 0.7 * k)
 
   local function Size(size) return math.max(8, math.floor(size * k * factor + 0.5)) end
-  local function Line(parent, size, color)
-    local label = Label(parent, "GameFontNormal", nil, "", nil, "CENTER")
+  local function Line(parent, size, color, justify)
+    local label = Label(parent, "GameFontNormal", nil, "", nil, justify)
     pcall(label.SetFont, label, path, Size(size))
     label:SetTextColor(color[1], color[2], color[3])
     return label
   end
-  local title = Line(panel, 38, light)
-  title:SetPoint("TOP", panel, "TOP", 0, -36 * k)
-  local previous = title
-  for i = 1, table.getn(LINES) do
-    lines[i] = Line(panel, 28, LINES[i][2] and gold or light)
-    lines[i]:SetWidth(640 * k)
-    lines[i]:SetPoint("TOP", previous, "BOTTOM", 0, -LINES[i][1] * 24 * k)
-    previous = lines[i]
-  end
+  -- The band is over the frame's fill and under its border.
+  local built = BuildContent(panel, TOUCH, k, Client.border.FILL_INSET * 0.7 * k, "BORDER",
+    function() return Line(panel, 38, light) end,
+    function(i) return Line(panel, 28, i == 3 and gold or light) end)
 
   local button = Client.CreateButton(NAME .. "OK", panel, nil, Close)
   button:SetWidth(300 * k)
@@ -268,7 +249,7 @@ local function BuildTouch()
   button:SetPoint("BOTTOM", panel, "BOTTOM", 0, 34 * k)
   local face = Client.BuildSlices(button, "BACKGROUND", "Button_Dark")
   Client.PlaceSlices(face, button, 76 * k)
-  local label = Line(button, 28, light)
+  local label = Line(button, 28, light, "CENTER")
   label:SetPoint("CENTER", button, "CENTER", 0, 0)
   local function Press(down)
     Client.SetSlicesFamily(face, down and "Button_Gold" or "Button_Dark")
@@ -293,7 +274,8 @@ local function BuildTouch()
   for _, release in pairs({ "OnMouseUp", "OnLeave", "OnHide" }) do
     close:SetScript(release, function() cross:SetVertexColor(1, 1, 1) end)
   end
-  return { panel = panel, title = title, lines = lines, button = label }
+  built.button = label
+  return built
 end
 
 -- With unrealUI, its own code draws the window, in the player's theme; without it, or with
@@ -325,11 +307,13 @@ function lib.ShowUpdate(id, version)
   if not window then return false end
   local mark, plain = lib.WordMark(id)
   window.title:SetText(mark)
+  if window.Mark then window.Mark(id) end
   window.lines[1]:SetText(Text(addon, "NEW"))
   window.lines[2]:SetText(Text(addon, "YOURS", tostring(Ask(addon, "version") or "?")))
   window.lines[3]:SetText(Text(addon, "LATEST", tostring(version)))
-  window.lines[4]:SetText(Text(addon, "HOWTO", plain))
-  if window.button then window.button:SetText(Text(addon, "OK")) end
+  if window.room then draw.Wrap(window.lines[4], Text(addon, "HOWTO", plain), window.room)
+  else window.lines[4]:SetText(Text(addon, "HOWTO", plain)) end
+  if window.button then window.button:SetText(Text(addon, "CLOSE")) end
   window.panel:Show()
   return true
 end
@@ -348,10 +332,8 @@ local function Busy()
   local i
   for i = 1, 4 do if IsUp(_G["StaticPopup" .. i]) then return true end end
   if IsUp(_G["GameMenuFrame"]) or IsUp(_G["TouchTutorialFrame"]) then return true end
-  local likes, special = _G["UnrealSupportPopups"], _G["UISpecialFrames"]
-  if type(likes) == "table" then
-    for i = 1, table.getn(likes) do if IsUp(likes[i]) then return true end end
-  end
+  local special = _G["UISpecialFrames"]
+  if lib.LikesShown() then return true end
   -- unrealUI's windows, its own update window and this one among them.
   if type(special) == "table" then
     for i = 1, table.getn(special) do if IsUp(_G[special[i]]) then return true end end

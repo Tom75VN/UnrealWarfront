@@ -6,6 +6,21 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.4.2", date = "2026-12-28", sections = {
+    { "Gameplay", {
+      "Strongholds: one attacker is now enough to take one held by the enemy, instead of two, if they outnumber the defenders.",
+    } },
+    { "Added", {
+      "A window sometimes asks at login whether you like Warfront and opens its page; one answer stops it for good.",
+    } },
+    { "Added: Mobile", {
+      "Unreal Companion: when your app is outdated, a window at login offers to download the update, once a day at most.",
+      "Territory tab: Update the Companion stays there until the new version is installed.",
+    } },
+    { "Changed", {
+      "Map: clearer icons for mines, forests and farms, and for Gold, Wood and Food everywhere, the same as in Unreal Homefront.",
+    } },
+  } },
   { version = "0.4.1", date = "2026-12-28", sections = {
     { "Added", {
       "Sync page: with Unreal Homefront installed, one page and one paste now sync both addons.",
