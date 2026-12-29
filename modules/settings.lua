@@ -105,6 +105,12 @@ local function DesktopShown()
   return not MobileShown()
 end
 
+-- unrealUI's Edit Mode moves the capture panel itself.
+local function PanelLockShown()
+  local hud = WF.CaptureHUD
+  return hud and hud.Lockable and hud:Lockable() or false
+end
+
 -- Every option is declared here; its section's panel lists it. A row with
 -- `shown` appears only while it returns true.
 local ROWS = {
@@ -256,6 +262,12 @@ local ROWS = {
     tooltip = "Show the Warfront button on your screen. Hold it to move it.",
     default = true, shown = MobileShown, get = function() return Preference("hudButton", true) end,
     set = function(value) SetPreference("hudButton", value) end,
+  },
+  {
+    section = "general", kind = "checkbox", variable = "Warfront_HudLocked", label = "Lock the capture panel",
+    tooltip = "Unlock it, then hold the capture panel to move it.",
+    default = true, shown = PanelLockShown, get = function() return Preference("hudLocked", true) end,
+    set = function(value) SetPreference("hudLocked", value) end,
   },
   {
     section = "general", kind = "checkbox", variable = "Warfront_WebSync", label = "Sync at login",

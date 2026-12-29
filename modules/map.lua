@@ -424,7 +424,30 @@ local VIEW_SETTLE = 0.12
 
 local function InView(x, y)
   local view = Map.view
+  local wide = view.wide
+  if wide then return x >= wide.left and x <= wide.right and y >= wide.top and y <= wide.bottom end
   return view.zoom <= 1 or (x >= view.left and x <= view.right and y >= view.top and y <= view.bottom)
+end
+
+-- unrealMap's seamless map stays on one zone however far it is zoomed out. Once
+-- its window shows this share of a continent map's width, it is drawn as a
+-- continent map (view "seamless"): Map.view.wide is then Compat.WideMap's answer.
+Map.WIDE_SHARE = 1 / 3
+
+function Map:ReadWide()
+  local compat = WF.Compat
+  local wide = compat and type(compat.WideMap) == "function" and compat.WideMap() or nil
+  if wide and wide.right - wide.left < self.WIDE_SHARE * wide.places.azeroth[3] then wide = nil end
+  self.view.wide = wide
+  return wide
+end
+
+-- What a drawing cropped to the window depends on: at zoom 1 and below nothing
+-- is cropped nor sized by the zoom, wherever the map stands.
+function Map:CropKey()
+  local view = self.view
+  if view.zoom <= 1 then return 1, 0 end
+  return view.zoom, view.move or 0
 end
 
 -- True while the map is being zoomed or dragged.
@@ -709,6 +732,46 @@ local function GetCanvasSize(canvas)
   return width, height
 end
 
+-- The frame Warfront's layers hang on: unrealMap's marker layer, which costs a
+-- move of the map nothing (modules/map_hover.lua prepares it), else the canvas.
+-- Sizes, levels, visibility and the cursor are always read from the canvas.
+Map.layerHooks = {}
+
+function Map.Ground()
+  if Map.layer then return Map.layer end
+  local canvas = GetCanvas()
+  if not Map.layerAsked and GetCanvasSize(canvas) then
+    -- Asked once: every group shares one parent.
+    Map.layerAsked = true
+    local make = WF.Compat and WF.Compat.MarkerLayer
+    Map.layer = type(make) == "function" and make(Map.layerHooks) or nil
+  end
+  return Map.layer or canvas
+end
+
+-- Lays a continent layer over the map. The wide seamless map draws its canvas
+-- small: the layer is scaled back and `width` x `height` is the canvas as drawn,
+-- so everything on it keeps the size it has on a continent map.
+function Map.FitLayer(frame, width, height)
+  local ground, wide = Map.Ground(), Map.view.wide
+  if not ground or not frame or type(frame.SetAllPoints) ~= "function" then return end
+  if wide then
+    frame:SetScale(1 / wide.scale)
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", ground, "TOPLEFT", 0, 0)
+    frame:SetWidth(width)
+    frame:SetHeight(height)
+    frame.wfScaled = true
+    return
+  end
+  if frame.wfScaled then
+    frame.wfScaled = nil
+    frame:SetScale(1)
+    frame:ClearAllPoints()
+  end
+  frame:SetAllPoints(ground)
+end
+
 -- The level Warfront's layers stack on.
 local function BaseLevel(canvas)
   if not canvas or type(canvas.GetFrameLevel) ~= "function" then return nil end
@@ -754,9 +817,10 @@ local function CreateGroup(name, levelOffset)
     Map.groupSerial = Map.groupSerial + 1
     name = "WarfrontMapAreaGroup" .. tostring(Map.groupSerial)
   end
-  local ok, frame = pcall(create, "Frame", name, canvas)
+  local ground = Map.Ground()
+  local ok, frame = pcall(create, "Frame", name, ground)
   if not ok or not frame then return nil end
-  if type(frame.SetAllPoints) == "function" then pcall(frame.SetAllPoints, frame, canvas) end
+  if type(frame.SetAllPoints) == "function" then pcall(frame.SetAllPoints, frame, ground) end
   if type(frame.EnableMouse) == "function" then pcall(frame.EnableMouse, frame, false) end
   frame.wfLevelOffset = levelOffset or 1
   local base = BaseLevel(canvas)
@@ -843,8 +907,10 @@ local function BuildRecords(patches)
   return records
 end
 
--- At most this many strips placed per refresh (the rest on the next frames).
-local PLACE_BUDGET = 3000
+-- At most this many strips placed per refresh (the rest on the next frames);
+-- fewer behind the hidden marker layer (Map:PrepareLayer).
+Map.PLACE_BUDGET = 3000
+Map.LAYER_BUDGET = 150
 
 local function CreatePatch(entry)
   if not entry.frame or type(entry.frame.CreateTexture) ~= "function" then return nil end
@@ -1215,18 +1281,68 @@ local function PlacePatch(entry, texture, record, width, height, color, alpha)
     mathMax(0.1, (right - left) * width), mathMax(0.1, (bottom - top) * height)) and true or false
 end
 
-local function ApplyEntry(entry, area, width, height)
-  if not entry or not entry.frame then return 0 end
+-- How the window crops a strip: "in" whole, "out" hidden, nil cut by its edge.
+function Map.CropOf(record)
+  local view = Map.view
+  if view.zoom <= 1 then return "in" end
+  local left, top, right, bottom = record[1], record[2], record[3], record[4]
+  if left >= view.left and right <= view.right and top >= view.top and bottom <= view.bottom then
+    return "in"
+  end
+  if left >= view.right or right <= view.left or top >= view.bottom or bottom <= view.top then
+    return "out"
+  end
+  return nil
+end
+
+-- Whether the strips on the map were placed from the same records, at the same
+-- size and in the same colour; remembers the new ones.
+function Map.SamePlacing(entry, records, width, height, color, alpha)
+  local last = entry.placing
+  if not last then
+    last = {}
+    entry.placing = last
+  end
+  local same = last.records == records and last.width == width and last.height == height
+    and last.r == color[1] and last.g == color[2] and last.b == color[3] and last.alpha == alpha
+  last.records, last.width, last.height = records, width, height
+  last.r, last.g, last.b, last.alpha = color[1], color[2], color[3], alpha
+  return same
+end
+
+-- Returns the failures, the number of strips written and whether all are placed:
+-- `limit` strips at most when given, the next call goes on from there. After a move of the
+-- map most strips are still whole, or still outside: those are left alone.
+local function ApplyEntry(entry, area, width, height, limit)
+  if not entry or not entry.frame then return 0, 0, true end
   local records = entry.records
-  if not records then return 0 end
-  local failures = 0
+  if not records then return 0, 0, true end
+  local failures, written = 0, 0
   local index = 1
   local total = #records
+  local same = Map.SamePlacing(entry, records, width, height, area.color, Map:AreaOpacity())
+  local crops = entry.crops
+  if not crops or not same then
+    crops = {}
+    entry.crops = crops
+  end
   while index <= total do
-    if not entry.textures[index] then entry.textures[index] = CreatePatch(entry) end
-    if not PlacePatch(entry, entry.textures[index], records[index], width, height, area.color) then
-      failures = failures + 1
-      HideObject(entry.textures[index])
+    local crop = Map.CropOf(records[index])
+    -- A strip cut by the edge is compared with the window it was cut for.
+    if not crop then crop = Map.placeStamp or 0 end
+    if crops[index] ~= crop then
+      if limit and written >= limit then
+        entry.shownTextures = mathMax(entry.shownTextures or 0, index)
+        return failures, written, false
+      end
+      if not entry.textures[index] then entry.textures[index] = CreatePatch(entry) end
+      written = written + 1
+      crops[index] = crop
+      if not PlacePatch(entry, entry.textures[index], records[index], width, height, area.color) then
+        failures = failures + 1
+        crops[index] = false
+        HideObject(entry.textures[index])
+      end
     end
     index = index + 1
   end
@@ -1239,9 +1355,9 @@ local function ApplyEntry(entry, area, width, height)
   entry.shownTextures = total
   entry.visible = total
   entry.active = true
-  AnchorAndShow(entry.frame, GetCanvas())
+  AnchorAndShow(entry.frame, Map.Ground())
   if not PlaceIcon(entry, area, width, height) then failures = failures + 1 end
-  return failures
+  return failures, written, true
 end
 
 -- The build queue keeps head and tail indices: popping the head moves no
@@ -1312,7 +1428,7 @@ end
 -- Open map: build steps under a small per-frame time budget, and a refresh as
 -- soon as the queue drains, so a zone's areas show within a few frames. Closed
 -- map (or no clock): one step per frame as before, never felt in play.
-function Map:StepBuilds(open)
+function Map:StepBuilds(open, limit)
   if self:BuildCount() <= 0 then return end
   local clock = open and GetGlobal("debugprofilestop") or nil
   local start = type(clock) == "function" and clock() or nil
@@ -1320,7 +1436,7 @@ function Map:StepBuilds(open)
   repeat
     if self:StepBuildQueue() then completed = true end
     steps = steps + 1
-  until not start or steps >= 32 or self:BuildCount() <= 0 or clock() - start >= 4
+  until not start or steps >= 32 or self:BuildCount() <= 0 or clock() - start >= (limit or 4)
   if completed and self:BuildCount() <= 0 then self.refreshNow = true end
 end
 
@@ -1477,7 +1593,7 @@ function Map:ZoneShares(continentKey)
   local list = {}
   -- The world map shows every continent: any zone counts, and the anchor is
   -- set from the campaign point (FrontZones) for the zones on a route.
-  local isWorld = continentKey == "world"
+  local isWorld = continentKey == "world" or continentKey == "seamless"
   if not isWorld and not CONTINENT_KEYS[continentKey or ""] then return list end
   local zones = {}
   local index = 1
@@ -1641,7 +1757,6 @@ end
 function Map:RefreshZoneBars(continentKey, width, height)
   local bars = self.zoneBars
   local zones = self:FrontZones(continentKey)
-  local canvas = GetCanvas()
   local used = 0
   local index = 1
   while index <= #zones do
@@ -1675,9 +1790,7 @@ function Map:RefreshZoneBars(continentKey, width, height)
   bars.count = used
   if bars.frame then
     if used > 0 then
-      if canvas and type(bars.frame.SetAllPoints) == "function" then
-        pcall(bars.frame.SetAllPoints, bars.frame, canvas)
-      end
+      Map.FitLayer(bars.frame, width, height)
       bars.frame:Show()
     else
       HideObject(bars.frame)
@@ -1759,11 +1872,11 @@ CampaignPoint = function(area, continentKey)
   if not area or not area.enabled then return nil end
   local x, y = GetIconPosition(area)
   if not x then return nil end
-  -- World map: through the continents' place on it (Map.WORLD_CONTINENTS).
-  if continentKey == "world" then
+  -- World map, wide seamless map: through the continents' place on it.
+  if continentKey == "world" or continentKey == "seamless" then
     local viewPoint = Kit.ViewPoint
     if not viewPoint then return nil end
-    return viewPoint(area, "world")
+    return viewPoint(area, continentKey)
   end
   local minX, maxX, minY, maxY = ForeverZoneRect(area.mapKey)
   if minX then
@@ -2732,7 +2845,8 @@ function Map:RefreshCampaignRoutes(continentKey, width, height)
   routes.chevronHits = {}
   -- The line only depends on the nodes' places and the window: its hundreds of
   -- pieces are placed again only when one of them moves.
-  local lineKey = { continentKey, width, height, self.view.zoom, self.view.move or 0, self.revision }
+  local cropZoom, cropMove = self:CropKey()
+  local lineKey = { continentKey, width, height, cropZoom, cropMove, self.revision }
   for routeIndex = 1, #(front.routes or {}) do
     lineKey[#lineKey + 1] = tostring(front.routes[routeIndex].id) .. #front.routes[routeIndex].nodes
   end
@@ -2846,8 +2960,7 @@ function Map:RefreshCampaignRoutes(continentKey, width, height)
   HideCampaignList(routes.lockIcons, nodeUsed + 1)
   routes.lineCount, routes.arrowCount = lineUsed, arrowUsed
   routes.nodeCount, routes.segmentCount = nodeUsed, segmentUsed
-  local canvas = GetCanvas()
-  if canvas and type(frame.SetAllPoints) == "function" then frame:SetAllPoints(canvas) end
+  Map.FitLayer(frame, width, height)
   if nodeUsed > 0 then frame:Show() else HideObject(frame) end
   return segmentUsed
 end
@@ -2879,7 +2992,7 @@ function Map:HideAll()
 end
 
 local function ReapplyVisibleGroups()
-  local canvas = GetCanvas()
+  local canvas = Map.Ground()
   UpdateLabelLevel()
   for index = 1, #Map.order do
     local entry = Map.groups[Map.order[index]]
@@ -3005,8 +3118,7 @@ function Map:RefreshWarCamps(continentKey, width, height)
   end
   for index = used + 1, #camps.icons do HideObject(camps.icons[index]) end
   camps.count = used
-  local canvas = GetCanvas()
-  if canvas and type(frame.SetAllPoints) == "function" then frame:SetAllPoints(canvas) end
+  Map.FitLayer(frame, width, height)
   if used > 0 then frame:Show() else HideObject(frame) end
 end
 
@@ -3021,8 +3133,8 @@ function Map:DrawWarCamps(show, continentKey, width, height)
   if WF.RecordError then WF.RecordError("map war camps", err) end
 end
 
--- Layers of a continent map or of the world map (view: "azeroth", "kalimdor"
--- or "world"): campaign routes and zone emblems (Campaign routes filter), War
+-- Layers of a continent map or of the world map (view: "azeroth", "kalimdor",
+-- "world" or "seamless"): campaign routes and zone emblems (Campaign routes filter), War
 -- Camps (Points of interest filter). Placed again when something changed, and
 -- every CONTINENT_INTERVAL seconds for the state of the fronts.
 local CONTINENT_INTERVAL = 1
@@ -3052,6 +3164,7 @@ function Map:Refresh(force)
   self.refreshes = (self.refreshes or 0) + 1
   local canvas = GetCanvas()
   ApplyBaseLevel(canvas)
+  local wide = self:ReadWide()
   self:ApplyIconZoom()
   local mapName = GetCurrentMapFile()
   local mapKey = CanonicalMapName(mapName)
@@ -3065,11 +3178,12 @@ function Map:Refresh(force)
   local showCampaign, showUnits = not self:RoutesHidden(), not self:UnitsHidden()
   -- War Camps belong to the Points of interest filter.
   local showCamps = not self:Hidden()
-  local view = not mapKey and (continentKey or IsWorldMap() and "world") or nil
+  local view = wide and "seamless" or not mapKey and (continentKey or IsWorldMap() and "world") or nil
   if usable and view and (showCampaign or showUnits or showCamps) then
     -- Continent or world map: campaign routes, zone emblems, War Camps and the
     -- travelling units (Scouts and armies filter, checked in DrawRoutes).
-    probe.branch = view == "world" and "world" or "continent"
+    probe.branch = (view == "world" or wide) and view or "continent"
+    if wide then width, height = width * wide.scale, height * wide.scale end
     if self.lastSignature ~= "continent" or self.lastSignatureKey ~= view then
       self:HideAll()
       self.lastSignature, self.lastSignatureKey = "continent", view
@@ -3137,7 +3251,7 @@ function Map:Refresh(force)
 
   -- Strips placed this refresh; past the budget the rest wait for the next
   -- frame, hidden, so no single frame lays out a whole zone.
-  local budget = PLACE_BUDGET
+  local budget = self.layerHidden and Map.LAYER_BUDGET or Map.PLACE_BUDGET
   local matched = 0
   for index = 1, #self.order do
     local id = self.order[index]
@@ -3147,7 +3261,11 @@ function Map:Refresh(force)
       matched = matched + 1
       entry = entry or GetEntry(id)
       if entry then
-        local key = LayoutKey(area)
+        local key = entry.layoutKey
+        if not key or entry.keyRevision ~= self.revision then
+          key = LayoutKey(area)
+          entry.keyRevision = self.revision
+        end
         if entry.layoutKey ~= key then
           local cached = self.cache[key]
           if cached then
@@ -3167,9 +3285,16 @@ function Map:Refresh(force)
           Map.PaintZoneSiege(entry, area)
         elseif budget > 0 then
           if self.hoverId == id then self:ClearHover() end
-          entry.placeFailures = ApplyEntry(entry, area, width, height)
-          entry.placedStamp = stamp
-          budget = budget - 1 - #entry.records
+          local written, whole
+          entry.placeFailures, written, whole = ApplyEntry(entry, area, width, height,
+            self.layerHidden and budget or nil)
+          if whole then
+            entry.placedStamp = stamp
+          else
+            self.layoutPending, self.refreshNow = true, true
+          end
+          -- An icon and its labels cost as much as several strips.
+          budget = budget - 8 - written
         else
           if entry.active then
             if self.hoverId == id then self:ClearHover() end

@@ -206,16 +206,22 @@ local function Fill(bar, piece, side)
   return fill
 end
 
+-- Its place on the screen, and what moves it: modules/hud_place.lua.
+function HUD:EnsureAnchor()
+  return self:Anchor(WIDTH, 2 * PAD + BAR_HEIGHT, HUD_TOP)
+end
+
 function HUD:Build()
   if self.frame then return self.frame end
   local create = GetGlobal("CreateFrame")
   local skin = WF.Skin
   if type(create) ~= "function" then return nil end
-  local ok, frame = pcall(create, "Frame", "WarfrontCaptureHUD", UIParent)
+  local anchor = self:EnsureAnchor()
+  local ok, frame = pcall(create, "Frame", "WarfrontCaptureHUD", anchor)
   if not ok or not frame then return nil end
   frame:SetWidth(WIDTH)
   frame:SetHeight(2 * PAD + BAR_HEIGHT)
-  frame:SetPoint("TOP", UIParent, "TOP", 0, -HUD_TOP)
+  frame:SetPoint("TOP", anchor, "TOP", 0, 0)
   if skin then
     local border = skin:Border(frame, { top = "hud.top", bottom = "hud.bottom", left = "hud.left", right = "hud.right",
       centre = "hud.centre", sideCap = 10, overlap = 8 }, HUD_SCALE)
@@ -328,6 +334,7 @@ function HUD:Build()
   local settings = Settings()
   self.collapsed = settings and settings.hudCollapsed and true or nil
   self:SetToggle()
+  self:BuildGrip(frame)
 
   frame:Hide()
   self.frame = frame
@@ -340,7 +347,7 @@ end
 -- (HUD:Layout), so a hidden element never catches the mouse.
 function HUD:HoverZone(frame, key, target, width, height)
   local create = GetGlobal("CreateFrame")
-  local zone = create("Frame", nil, frame)
+  local zone = create("Button", nil, frame)
   zone:SetWidth(width)
   zone:SetHeight(height)
   if target == self.bar then
@@ -354,6 +361,7 @@ function HUD:HoverZone(frame, key, target, width, height)
   zone.target = target
   zone:SetScript("OnEnter", function(self) HUD:ShowTip(self) end)
   zone:SetScript("OnLeave", function(self) HUD:HideTip(self) end)
+  self:Grip(zone)
   return zone
 end
 
@@ -392,9 +400,9 @@ function HUD:RefreshTip()
   if table.concat(lines, "\n") ~= self.hoverText then self:ShowTip(zone) end
 end
 
--- The -/+ button (hud.minus / hud.plus, pushed faces while held). The HUD
--- itself takes no mouse input: only this button and the hover zones catch
--- the mouse.
+-- The -/+ button (hud.minus / hud.plus, pushed faces while held). With the
+-- hover zones it always catches the mouse; the rest of the HUD does only while
+-- it can be moved (HUD:ApplyLock).
 function HUD:BuildToggle(frame)
   local create = GetGlobal("CreateFrame")
   local button = create("Button", nil, frame)
@@ -594,6 +602,7 @@ function HUD:Layout()
     if HasText(self.warning) then y = Place(frame, self.warning, y, TextHeight(self.warning)) end
   end
   frame:SetHeight(y - LINE_GAP + edge)
+  self:SizeAnchor(width, y - LINE_GAP + edge)
 
   local toggle = self.toggle
   if toggle then
@@ -779,11 +788,50 @@ function HUD:VersionNotice(data)
   return version:Notice()
 end
 
+-- An example for unrealUI's Edit Mode, to place and size the panel away from
+-- any place of interest.
+function HUD:Sample()
+  BeginShown()
+  SetShown(self.medal, false)
+  SetShown(self.mode, false)
+  SetShown(self.info, false)
+  if self.resourceStateIcon then
+    SetShown(self.resourceStateIcon, false)
+    SetShown(self.resourceState, false)
+    SetShown(self.resourceRegenIcon, false)
+    SetShown(self.resourceRegen, false)
+    SetShown(self.resourceWalletIcon, false)
+    SetShown(self.resourceWallet, false)
+  end
+  if self.countHIcon then
+    SetText(self.countH, "0")
+    SetText(self.countA, "0")
+    SetShown(self.countHIcon, true)
+    SetShown(self.countH, true)
+    SetShown(self.countAIcon, true)
+    SetShown(self.countA, true)
+    SetShown(self.countClockIcon, false)
+    SetShown(self.countClock, false)
+  end
+  SetText(self.title, "Warfront")
+  SetText(self.detail, "")
+  self:SetShares(0.5, 0.5)
+  self:SetWarning(nil)
+  self:Layout()
+  SetShown(self.frame, true)
+end
+
 function HUD:Update()
   local data = Capture and (Capture:GetHud() or (WF.Stock and WF.Stock:GetHud()))
   local notice = self:VersionNotice(data)
-  local frame = self.frame or (data and self:Build())
+  local sample = (not data or data.locked) and self:Editing()
+  local frame = self.frame or ((data or sample) and self:Build())
   if not frame then return end
+  if sample then
+    self.barId = nil
+    self:Sample()
+    return
+  end
   -- A locked siege cannot be captured: no HUD (the map tooltip keeps the reason).
   if not data or data.locked then
     self.barId = nil

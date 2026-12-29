@@ -53,7 +53,8 @@ local function CursorOnCanvas(canvas, width, height)
   end
   local x = ((cursorX / scale) - left) / width * 100
   local y = (top - (cursorY / scale)) / height * 100
-  if x < 0 or x > 100 or y < 0 or y > 100 then return nil end
+  -- The wide seamless map shows more than its canvas.
+  if not Map.view.wide and (x < 0 or x > 100 or y < 0 or y > 100) then return nil end
   -- The zoomed canvas reaches outside the map's window.
   if not InView(x / 100, y / 100) then return nil end
   return x, y
@@ -292,13 +293,14 @@ end
 -- by its zone, not by its Settlement. Keyed by the catalog's map file.
 local ZONE_NAMES = {
   Arathi = "Arathi Highlands", Ashenvale = "Ashenvale", Barrens = "The Barrens",
-  Darkshore = "Darkshore", Desolace = "Desolace", Durotar = "Durotar", Duskwood = "Duskwood", Dustwallow = "Dustwallow Marsh",
-  Elwynn = "Elwynn Forest", Hilsbrad = "Hillsbrad Foothills", LochModan = "Loch Modan",
+  BlastedLands = "Blasted Lands", BurningSteppes = "Burning Steppes",
+  Darkshore = "Darkshore", Desolace = "Desolace", DunMorogh = "Dun Morogh", Durotar = "Durotar", Duskwood = "Duskwood", Dustwallow = "Dustwallow Marsh",
+  Elwynn = "Elwynn Forest", Feralas = "Feralas", Hilsbrad = "Hillsbrad Foothills", Ironforge = "Ironforge", LochModan = "Loch Modan",
   Mulgore = "Mulgore", Orgrimmar = "Orgrimmar", Redridge = "Redridge Mountains",
-  Silverpine = "Silverpine Forest",
+  SearingGorge = "Searing Gorge", Silithus = "Silithus", Silverpine = "Silverpine Forest",
   StonetalonMountains = "Stonetalon Mountains", StormwindCity = "Stormwind City",
-  Stranglethorn = "Stranglethorn Vale", Tanaris = "Tanaris", ThousandNeedles = "Thousand Needles",
-  ThunderBluff = "Thunder Bluff", Tirisfal = "Tirisfal Glades", Westfall = "Westfall",
+  Stranglethorn = "Stranglethorn Vale", SwampOfSorrows = "Swamp of Sorrows", Tanaris = "Tanaris", ThousandNeedles = "Thousand Needles",
+  ThunderBluff = "Thunder Bluff", Tirisfal = "Tirisfal Glades", UngoroCrater = "Un'Goro Crater", Westfall = "Westfall",
 }
 
 local function FrontZoneName(area)
@@ -549,6 +551,8 @@ end
 local MAP_NAMES = {
   WorldFrame = true, WorldMapFrame = true, WorldMapButton = true, WorldMapDetailFrame = true,
   WorldMapPositioningGuide = true, WorldMapBlackout = true,
+  -- unrealMap's seamless map beside the zone it stands on.
+  unrealMapSeamlessDrag = true,
 }
 
 local function NameOf(frame)
@@ -611,6 +615,9 @@ function Map:UpdateHover()
   local focusOk = false
   if type(getFocus) == "function" then focusOk, focus = pcall(getFocus) end
   local x, y = CursorOnCanvas(canvas, width, height)
+  -- The continent layers are laid out on the canvas as drawn (Map.FitLayer).
+  local wide = self.view.wide
+  if wide then width, height = width * wide.scale, height * wide.scale end
   -- This client can report no focused frame over the open map, so only a frame that
   -- is reported and unrelated to the map (a button, a window) blocks the hover.
   local overMap = not focus or MapHasFocus(canvas, focus)
@@ -889,9 +896,51 @@ function Map:Tick()
   self:TickBody()
 end
 
+-- unrealMap's marker layer (Map.Ground): hidden with one call when the map
+-- starts to move, and shown again with one once PrepareLayer says that all of
+-- Warfront's drawings are ready. PrepareLayer is called once a frame while the
+-- map rests and does a small share each time.
+function Map:HideLayer()
+  self:ClearHover()
+  self.layerHidden = true
+end
+
+function Map:PrepareLayer(first)
+  self.layerHidden = true
+  if first then
+    self:ShowAfterDrag()
+    -- The window the map came to rest on; ViewMoving then has nothing to see.
+    local view = self.view
+    view.zoom, view.left, view.top, view.right, view.bottom, view.move = WF.Compat.MapView()
+    view.settleAt = nil
+    self.dirty = true
+  end
+  if self:BuildCount() > 0 then
+    self:StepBuilds(true, 1.5)
+    return false
+  end
+  self.refreshNow = nil
+  self.lastRefreshAt = WF.Now and WF.Now() or nil
+  self:Refresh()
+  if self:BuildCount() > 0 or self.layoutPending then return false end
+  self.layerHidden, self.refreshNow = nil, nil
+  return true
+end
+
+function Map:CloseLayer()
+  self.layerHidden = nil
+  self.dirty, self.refreshNow = true, true
+end
+
+Map.layerHooks.hide = function() Map:HideLayer() end
+Map.layerHooks.prepare = function(first) return Map:PrepareLayer(first) end
+Map.layerHooks.closed = function() Map:CloseLayer() end
+
 function Map:TickBody()
   self.ticks = (self.ticks or 0) + 1
   local open = CanvasVisible()
+  -- Nothing of Warfront's is on screen while the map moves: no work at all.
+  if open and self.layerHidden then return end
   self:StepBuilds(open)
   -- A closed map needs no hover or refresh; one last hover pass clears its
   -- tooltip, and the first tick after reopening refreshes at once.

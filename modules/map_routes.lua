@@ -9,7 +9,6 @@ local CanonicalMapName = Kit.CanonicalMapName
 local Clamp = Kit.Clamp
 local CreateGroup = Kit.CreateGroup
 local FOREVER_ZONE_IDS = Kit.FOREVER_ZONE_IDS
-local GetCanvas = Kit.GetCanvas
 local GetGlobal = Kit.GetGlobal
 local GetIconPosition = Kit.GetIconPosition
 local HideObject = Kit.HideObject
@@ -178,16 +177,22 @@ Map.WorldPlace = WorldPlace
 -- An area's icon anchor in units of the displayed view, or nil when the view
 -- does not show it (a zone map of another continent, the other continent map).
 local function ViewPoint(area, view)
-  local continent = WORLD_CONTINENTS[view or ""]
-  if not continent and view ~= "world" then return RoutePoint(area, view) end
+  -- Both show the two continents.
+  local whole = view == "world" or view == "seamless"
+  if not whole and not WORLD_CONTINENTS[view or ""] then return RoutePoint(area, view) end
   if not area or not area.enabled then return nil end
   local left, top, width, height, continentKey, continentID = ZoneOnContinent(area.mapKey)
   local x, y = GetIconPosition(area)
   if not left or not x then return nil end
-  if view ~= "world" and continentKey ~= view then return nil end
+  if not whole and continentKey ~= view then return nil end
   local cx, cy = left + x * width, top + y * height
-  if view ~= "world" then return cx, cy end
-  local place = WorldPlace(continentKey, continentID)
+  if not whole then return cx, cy end
+  local place
+  if view == "world" then
+    place = WorldPlace(continentKey, continentID)
+  else
+    place = Map.view.wide and Map.view.wide.places[continentKey]
+  end
   if not place then return nil end
   return place[1] + cx * place[3], place[2] + cy * place[4]
 end
@@ -209,13 +214,17 @@ local function ClipEdge(p, q, t0, t1)
   return t0, t1
 end
 
--- The shares [t0, t1] of the segment inside the 0-1 map, or nil when none is.
+-- The shares [t0, t1] of the segment inside the 0-1 map (inside the window of the
+-- wide seamless map, which reaches past it), or nil when none is.
 local function ClipRoute(ax, ay, bx, by)
   local dx, dy = bx - ax, by - ay
-  local t0, t1 = ClipEdge(-dx, ax, 0, 1)
-  if t0 then t0, t1 = ClipEdge(dx, 1 - ax, t0, t1) end
-  if t0 then t0, t1 = ClipEdge(-dy, ay, t0, t1) end
-  if t0 then t0, t1 = ClipEdge(dy, 1 - ay, t0, t1) end
+  local left, top, right, bottom = 0, 0, 1, 1
+  local wide = Map.view.wide
+  if wide then left, top, right, bottom = wide.left, wide.top, wide.right, wide.bottom end
+  local t0, t1 = ClipEdge(-dx, ax - left, 0, 1)
+  if t0 then t0, t1 = ClipEdge(dx, right - ax, t0, t1) end
+  if t0 then t0, t1 = ClipEdge(-dy, ay - top, t0, t1) end
+  if t0 then t0, t1 = ClipEdge(dy, bottom - ay, t0, t1) end
   if not t0 or t0 > t1 then return nil end
   return t0, t1
 end
@@ -470,9 +479,10 @@ function Map:RefreshRoutes(mapKey, width, height)
 
   local slots = routes.slots
   local count = 0
+  local cropZoom, cropMove = self:CropKey()
   local changed = routes.layoutMap ~= mapKey or routes.layoutWidth ~= width
     or routes.layoutHeight ~= height or routes.layoutRevision ~= self.revision
-    or routes.layoutMove ~= self.view.move or routes.layoutZoom ~= self.view.zoom
+    or routes.layoutMove ~= cropMove or routes.layoutZoom ~= cropZoom
   local moved
   local key, r
   if scouts then
@@ -516,7 +526,7 @@ function Map:RefreshRoutes(mapKey, width, height)
   if changed then
     routes.layoutMap, routes.layoutWidth, routes.layoutHeight = mapKey, width, height
     routes.layoutRevision = self.revision
-    routes.layoutMove, routes.layoutZoom = self.view.move, self.view.zoom
+    routes.layoutMove, routes.layoutZoom = cropMove, cropZoom
     local used = 0
     index = 1
     while index <= count do
@@ -559,8 +569,7 @@ function Map:RefreshRoutes(mapKey, width, height)
     index = index + 1
   end
   routes.iconCount = icons
-  local canvas = GetCanvas()
-  if canvas and type(frame.SetAllPoints) == "function" then frame:SetAllPoints(canvas) end
+  Map.FitLayer(frame, width, height)
   frame:Show()
   return count
 end

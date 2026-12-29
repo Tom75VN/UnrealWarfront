@@ -31,6 +31,7 @@ local DEFINITIONS = {
   interfaceScale = { default = 1.00, min = 0.70, max = 1.30 },
   minimapButton = { default = true },
   hudButton = { default = true },
+  hudLocked = { default = true },
   webSync = { default = true },
 }
 
@@ -94,6 +95,8 @@ function Preferences:Apply(key)
     if WF.MinimapButton and WF.MinimapButton.ApplyVisibility then WF.MinimapButton:ApplyVisibility() end
   elseif key == "hudButton" then
     if WF.HudButton and WF.HudButton.ApplyVisibility then WF.HudButton:ApplyVisibility() end
+  elseif key == "hudLocked" then
+    if WF.CaptureHUD and WF.CaptureHUD.ApplyLock then WF.CaptureHUD:ApplyLock() end
   elseif key == "captureAlerts" or string.sub(key or "", 1, 5) == "alert" then
     if WF.Alerts and WF.Alerts.ApplyPreferences then WF.Alerts:ApplyPreferences() end
   elseif key == "mapIconScale" or key == "mapAreaOpacity"

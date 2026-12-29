@@ -369,17 +369,41 @@ local function ReapplyCloud()
   if import and import.loaded and import.Reapply then import:Reapply() end
 end
 
+-- Standing in a POI: enter it again under the new campaign's owners.
+local function Reenter(here, now)
+  if here and WF.Capture then
+    WF.Capture.here = nil
+    if WF.Capture:Outpost(here.id) then WF.Capture:Enter(here.id, now) end
+  end
+end
+
+local function NotifyBack(back)
+  if back > 0 then Notify("Your armies on the march came back to your reserve.") end
+  local overflow = WF.Army and WF.Army.Overflow and WF.Army:Overflow()
+  if overflow then Notify("Some units wait to join your reserve until there is room for them.") end
+end
+
+-- The set every version ran before the save named it (UW-0044).
+local FIRST_SET = "C1"
+
 function Campaign:Load(server, now)
   local store, bucket = Store()
   if not store then return false end
   local first = self:First()
-  self.loaded = true
   local n, s = store.n, store.s
   if not (Whole(n, 0, MAX_NUMBER) and Whole(s, 1, MAX_NUMBER) and s >= first and (n >= 1 or s == first)) then
     if server < first then n, s = 0, first else n, s = TimeChain(1, first, server) end
     Record("CAMPAIGN_ADOPTED", { n = n, s = s })
   end
-  store.n, store.s = n, s
+  -- An update gave the running campaign other routes (UW-0044): the player
+  -- starts it again as at a campaign change, before anything reads the old
+  -- places. An error leaves the save as it was for the next try.
+  local set, here, back = SetId(n, s), WF.Capture and WF.Capture.here, 0
+  local moved = store.n == n and store.s == s and server < s + LENGTH
+    and set ~= nil and set ~= (store.set or FIRST_SET)
+  if moved then back = self:Reset(now) end
+  self.loaded = true
+  store.n, store.s, store.set = n, s, set
   store.past = CleanPast(store.past)
   store.windows = CleanList(store.windows, MAX_WINDOWS, ValidWindow)
   store.online = CleanList(store.online, MAX_ONLINE, ValidOnline)
@@ -388,15 +412,22 @@ function Campaign:Load(server, now)
   if n >= 1 then bucket.campaignId = n end
   -- The routes built before the save was read may belong to another set.
   local front = WF.Front
-  if front and front.built and front.campaignId ~= SetId(n, s) then front:Rebuild() end
+  if front and (moved or front.built and front.campaignId ~= set) then front:Rebuild() end
   self.queryAt = now + LOGIN_QUERY_DELAY
   ReapplyCloud()
+  if moved then
+    Record("CAMPAIGN_MOVED", { n = n, s = s, set = set })
+    Reenter(here, now)
+    local name = front and front.campaignName
+    Notify("A new campaign begins" .. (name and (": " .. name) or "") .. ".")
+    NotifyBack(back)
+  end
   return true
 end
 
 local function Save(self)
   if not self.store then return end
-  self.store.n, self.store.s = self.n, self.s
+  self.store.n, self.store.s, self.store.set = self.n, self.s, SetId(self.n, self.s)
 end
 
 -- Online intervals, for the contradiction check (0103 § 4b: `seen`).
@@ -732,18 +763,12 @@ function Campaign:Switch(rec, now, announce)
   Purge(self)
   Record("CAMPAIGN_SWITCH", { n = self.n, s = self.s, reason = rec.r })
   ReapplyCloud()
-  -- Standing in a POI: enter it again under the new campaign's owners.
-  if here and WF.Capture then
-    WF.Capture.here = nil
-    if WF.Capture:Outpost(here.id) then WF.Capture:Enter(here.id, now) end
-  end
+  Reenter(here, now)
   if announce then
     if endedN >= 1 then Notify(EndText(rec), true) end
     local name = WF.Front and WF.Front.campaignName
     Notify("A new campaign begins" .. (name and (": " .. name) or "") .. ".")
-    if back > 0 then Notify("Your armies on the march came back to your reserve.") end
-    local overflow = WF.Army and WF.Army.Overflow and WF.Army:Overflow()
-    if overflow then Notify("Some units wait to join your reserve until there is room for them.") end
+    NotifyBack(back)
   end
 end
 

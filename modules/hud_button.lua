@@ -224,6 +224,9 @@ local function Host()
   return host
 end
 
+-- For the capture panel (modules/hud_place.lua).
+Hud.Tools = { Global = GetGlobal, Settings = Settings, Screen = Screen, Cursor = Cursor, Clamp = Clamp, Host = Host }
+
 function Hud:Editing()
   return self.host and self.host.IsUnlocked() and true or false
 end

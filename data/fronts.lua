@@ -19,6 +19,7 @@ Warfront.FrontData = {
   firstStart = 1794960000,
   rotations = {
     { from = 0, sets = { "C1" } },
+    { from = 1797379201, sets = { "C2", "C1" } },
   },
   routeSets = {
     ["C1"] = {
@@ -53,6 +54,42 @@ Warfront.FrontData = {
             { id = "SMST01" }, -- Sun Rock Retreat
             { id = "BRST01" }, -- Crossroads
             { id = "DUST01" }, -- Razor Hill
+          },
+        },
+      },
+    },
+    ["C2"] = {
+      name = "Beyond the Dark Portal",
+      rev = 12,
+      routes = {
+        {
+          id = "KA",
+          name = "Kalimdor",
+          advancing = "A",
+          endpoint = "TBCP01", -- Thunder Bluff
+          enabled = true,
+          nodes = {
+            { id = "SIST0E" }, -- Cenarion Stronghold
+            { id = "UGST09" }, -- Fire Plume Stronghold
+            { id = "FEST0A" }, -- Dire Maul Stronghold
+            { id = "DEST0B" }, -- Thunder Axe Stronghold
+            { id = "TNST01" }, -- Splithoof Crag
+            { id = "MUST0A" }, -- Bloodhoof Village
+          },
+        },
+        {
+          id = "EK",
+          name = "Eastern Kingdoms",
+          advancing = "H",
+          endpoint = "IFCP01", -- Ironforge
+          enabled = true,
+          nodes = {
+            { id = "BLST01" }, -- Dark Portal
+            { id = "SSST0C" }, -- Pool of Tears
+            { id = "BSST09" }, -- Blackrock Mountain
+            { id = "SGST09" }, -- Cauldron Stronghold
+            { id = "LMST01" }, -- Stonewrought Stronghold
+            { id = "DMST0A" }, -- Kharanos Stronghold
           },
         },
       },

@@ -6,6 +6,37 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.5.0", date = "2026-12-30", sections = {
+    { "Heads up", {
+      "Update now: the new campaign takes place in new zones, and older versions cannot join it.",
+      "Updating during the campaign starts the new one for you: armies on the march come back, resources and troops are kept.",
+    } },
+    { "Gameplay", {
+      "War Camps: Loch Modan's moves to Ironband's Excavation Site, Thousand Needles' to Highperch.",
+      "War Camps: the one in Tirisfal Glades is replaced by Tranquil Gardens, in Duskwood.",
+    } },
+    { "Added", {
+      "New campaign, Beyond the Dark Portal: 12 new zones, from the Dark Portal to Ironforge and from Silithus to Thunder Bluff.",
+      "Map: new mines, forests and farms to gather in, in the zones of the new campaign.",
+      "Capture panel: with unrealUI, it has its own anchor in Edit Mode, with a scale.",
+    } },
+    { "Added: Desktop", {
+      "Capture panel: without unrealUI, drag it to move it.",
+    } },
+    { "Added: Mobile", {
+      "Settings: Lock the capture panel, on by default without unrealUI; unlock it, then hold the panel to move it.",
+    } },
+    { "Changed", {
+      "Map: with Unreal Map, areas and icons no longer slow down dragging and zooming.",
+      "Map: zoomed out on Unreal Map's seamless map, you now see the campaign routes, War Camps, scouts and armies of both continents.",
+      "Like reminder: a close button at the top right, to decide later.",
+    } },
+    { "Fixed", {
+      "Map: looking at another zone stopped your gathering and your captures after 5 seconds; they now go on as long as you do not move.",
+      "Capture panel: it was drawn over open windows such as your character; it now stays under them.",
+      "Paste cloud data: fixed a possible crash of the game some time after an import.",
+    } },
+  } },
   { version = "0.4.2", date = "2026-12-28", sections = {
     { "Gameplay", {
       "Strongholds: one attacker is now enough to take one held by the enemy, instead of two, if they outnumber the defenders.",

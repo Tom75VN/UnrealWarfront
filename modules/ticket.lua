@@ -153,7 +153,6 @@ end
 local worker
 local frame
 local Co
-local requestAfterWorker
 if type(coroutine) == "table" and type(coroutine.create) == "function"
     and type(coroutine.resume) == "function" and type(coroutine.status) == "function"
     and type(coroutine.yield) == "function" then
@@ -175,15 +174,18 @@ local current
 
 -- No pcall around Verify here: Lua 5.0 cannot yield across a pcall, and the
 -- error made every ticket INVALID. Co.resume catches errors instead.
--- Returns true once the queue is empty.
+-- Yields VERIFIED and the verdict for each job, and returns true once the queue
+-- is empty. job.done never runs in here: it may write to a window, and the client
+-- crashed on a widget last used by a coroutine that was collected since (compat
+-- lua.collected_coroutine_widget_write_crash).
+local VERIFIED = {}
 local function Work()
   while true do
     local job = table.remove(Ticket.queue, 1)
     if not job then return true end
     current = job
     local valid = WF.Ed25519.Verify(job.key, job.text, job.sig, Pause)
-    current = nil
-    job.done(valid == true)
+    Co.yield(VERIFIED, valid == true)
   end
 end
 
@@ -208,21 +210,17 @@ local function OnUpdate()
     worker = Co.create(Work)
   end
   Ticket.sliceStart = Clock()
-  local ok, result = Co.resume(worker)
+  local ok, result, valid = Co.resume(worker)
   Ticket.sliceStart = nil
   if not ok or result == true then worker = nil end
-  if not ok then
-    if WF.RecordError then WF.RecordError("ticket verification", result) end
+  if not ok and WF.RecordError then WF.RecordError("ticket verification", result) end
+  if not ok or result == VERIFIED then
     local job = current
     current = nil
     if job then
-      local fine, err = pcall(job.done, false)
+      local fine, err = pcall(job.done, ok and valid == true)
       if not fine and WF.RecordError then WF.RecordError("ticket verification", err) end
     end
-  end
-  if requestAfterWorker then
-    requestAfterWorker = nil
-    Ticket:RequestIfNeeded()
   end
 end
 
@@ -301,9 +299,7 @@ function Ticket:OnImport(data)
     Ticket.own.status = valid and "VALID" or "INVALID"
     Record("TICKET_OWN", { status = Ticket.own.status, from = t.a, to = t.b })
     if valid and Ticket.joined then Ticket:Announce() end
-    if not valid then
-      if Ticket.sliceStart then requestAfterWorker = true else Ticket:RequestIfNeeded() end
-    end
+    if not valid then Ticket:RequestIfNeeded() end
   end)
   if not queued then self.own.retry, self.retryImport = true, data end
 end

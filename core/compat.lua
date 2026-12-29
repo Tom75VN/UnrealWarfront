@@ -341,10 +341,17 @@ end
 -- The player's own zone and position, 0..1. The client has one current map and
 -- gives the position on it: a closed map is set back to the player's zone after
 -- a zone change and after the player browsed, and while the open map shows
--- another zone the last reading stands for as long as the player can still be
--- there (a few seconds).
+-- another zone the last reading stands until the player moves, then for as long
+-- as the player can still be there (a few seconds).
 local own = { stale = true, nextSet = 0 }
 local BROWSE_SECONDS = 5
+
+-- IsPlayerMoving only knows the keys and the stick. Without it, nobody stands still.
+local function StandsStill()
+  local moving, running, taxi = Native("IsPlayerMoving"), Native("IsAutoRunning"), Native("UnitOnTaxi")
+  return moving ~= nil and not Truth(moving()) and not (running and Truth(running()))
+    and not (taxi and Truth(taxi("player")))
+end
 
 function Compat.GetPlayerZonePosition()
   if not Native("GetPlayerMapPosition") or not Native("GetMapInfo") then return nil end
@@ -361,11 +368,13 @@ function Compat.GetPlayerZonePosition()
   local x, y = 0, 0
   if key then x, y = native.GetPlayerMapPosition("player") end
   if type(x) == "number" and type(y) == "number" and (x ~= 0 or y ~= 0) then
-    own.key, own.x, own.y, own.at = key, x, y, now
+    own.key, own.x, own.y, own.at, own.moved = key, x, y, now, false
     return key, x, y
   end
   if open then
-    if own.key and now - own.at <= BROWSE_SECONDS then return own.key, own.x, own.y end
+    if not own.key then return nil end
+    if not own.moved and StandsStill() then own.at = now else own.moved = true end
+    if now - own.at <= BROWSE_SECONDS then return own.key, own.x, own.y end
     return nil
   end
   -- Not on the current map: a zone change the events missed, or an instance.
@@ -375,7 +384,7 @@ function Compat.GetPlayerZonePosition()
 end
 
 if WF.RegisterEvent then
-  local function Stale() own.stale, own.nextSet = true, 0 end
+  local function Stale() own.stale, own.nextSet, own.moved = true, 0, true end
   WF.RegisterEvent("ZONE_CHANGED_NEW_AREA", Stale)
   WF.RegisterEvent("PLAYER_ENTERING_WORLD", Stale)
 end
@@ -499,6 +508,19 @@ function Compat.GetWorldMapCanvas()
   return native.WorldMapButton or native.WorldMapDetailFrame
 end
 
+-- unrealMap's marker layer (its MapMarkers.lua): a frame with the canvas's size,
+-- place and scale that is hidden, and not moved, while the map is dragged or
+-- zoomed; the hooks tell when to prepare the drawings again. Drawings on the
+-- canvas itself are laid out again on every frame of a move, hidden or not.
+-- nil without such an unrealMap, or before the map exists.
+function Compat.MarkerLayer(hooks)
+  local map = native.unrealMap
+  local window = type(map) == "table" and map.MapWindow
+  if type(window) ~= "table" or type(window.MarkerLayer) ~= "function" then return nil end
+  local ok, layer = pcall(window.MarkerLayer, "unrealWarfront", hooks)
+  return ok and layer or nil
+end
+
 -- The part of the world map on screen. unrealUI and unrealMap zoom the map by
 -- scaling its canvas, and nothing clips what lies outside their window, so
 -- every drawing crops itself. Returns the zoom, the window's left, top, right
@@ -526,6 +548,42 @@ function Compat.MapView()
     return 1, 0, 0, 1, 1, move
   end
   return zoom, left, top, right, bottom, move
+end
+
+-- unrealMap's seamless map zoomed out past its zone: the client still shows that
+-- one zone, drawn at `scale` (below 1) with both continents around it. Returns
+-- scale, the window (left, top, right, bottom) and the two continent maps'
+-- rectangles (left, top, width, height), all as shares of the zone's canvas and
+-- so reaching outside 0..1. nil on any other map.
+local ATLAS_CONTINENTS = { azeroth = { 0, KINGDOMS }, kalimdor = { 1, KALIMDOR } }
+
+local function ReadWideMap(map, window, scale)
+  local state = window.zoomState
+  local left, top = window.ZoomToCanvas(0, 0)
+  local right, bottom = window.ZoomToCanvas(1, 1)
+  -- The zone's corner in atlas pixels, and its canvas units per atlas pixel.
+  local originX, originY, unitsX, unitsY = window.AtlasFrame(map.GetActiveMap())
+  local places = {}
+  for key, continent in pairs(ATLAS_CONTINENTS) do
+    local zone = ZONES[continent[2]]
+    local x0, y0 = window.AtlasFromYards(continent[1], -zone[3], -zone[4])
+    local x1, y1 = window.AtlasFromYards(continent[1], zone[5] - zone[3], zone[6] - zone[4])
+    places[key] = {
+      (x0 - originX) * unitsX / state.width, (y0 - originY) * unitsY / state.height,
+      (x1 - x0) * unitsX / state.width, (y1 - y0) * unitsY / state.height,
+    }
+  end
+  return { scale = scale, left = left, top = top, right = right, bottom = bottom, places = places }
+end
+
+function Compat.WideMap()
+  local map = native.unrealMap
+  local window = type(map) == "table" and map.MapWindow
+  if type(window) ~= "table" or type(window.ZoomScale) ~= "function" then return nil end
+  local ok, scale = pcall(window.ZoomScale)
+  if not ok or type(scale) ~= "number" or scale <= 0 or scale >= 1 then return nil end
+  local readOk, wide = pcall(ReadWideMap, map, window, scale)
+  return readOk and wide or nil
 end
 
 -- The call that adds a switch to the layers menu of unrealMap's mobile world
