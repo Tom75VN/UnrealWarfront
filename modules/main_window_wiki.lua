@@ -243,6 +243,7 @@ P.resourcepois = { title = "Gold Mines, Forests and Farms", build = function()
     Line("Gold Mine", "GOLD_MINE", "Gold"),
     Line("Forest", "FOREST", "Wood"),
     Line("Farm", "FARM", "Food"),
+    "- In an average zone. A zone rich in it holds up to " .. WF.Stock.Percent(100) .. "% of that, a poor one " .. WF.Stock.Percent(0) .. "%.",
     "",
     "An empty stock gives nothing until it refills. The top banner shows stock and refill time.",
   }

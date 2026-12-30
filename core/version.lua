@@ -9,7 +9,7 @@ local C_Timer = WF.Compat and WF.Compat.Global and WF.Compat.Global("C_Timer") o
 -- only ever produces a warning, never a capture decision.
 local Version = {
   -- A newer version heard from players is recalled at every login until the
-  -- installed version reaches it, or after this long without two players
+  -- installed version reaches it, or after this long without a player
   -- showing it again (decision 0108).
   CONFIRM_SECONDS = 30 * 24 * 3600,
   -- While a newer version is known, the chat warning repeats this often.
@@ -20,6 +20,8 @@ local Version = {
   REPLY_DELAY = 1,
   REPLY_SPREAD = 4,
   REPLY_GAP = 60,
+  -- Players who must show a newer version before the warning (UW-0045; two before it).
+  MIN_SENDERS = 1,
   -- Per sender identity, the newest { version, level, at } it showed (decision
   -- 0094); local memory only, the least recently heard dropped first.
   MAX_SENDERS = 32,
@@ -157,8 +159,9 @@ local function Pick(self)
   self.newest, self.newestLevel = version, level
 end
 
--- The newest version that two distinct senders showed or exceeded, at the
--- lowest level among them (decision 0094, risk B18): one liar is not enough.
+-- The newest version that MIN_SENDERS distinct senders showed or exceeded, at
+-- the lowest level among them. One is enough (UW-0045), so one liar is too:
+-- it only ever costs a false warning.
 local function Supported(senders)
   local best, bestLevel
   for _, a in pairs(senders) do
@@ -170,7 +173,7 @@ local function Supported(senders)
           if not low or b.level < low then low = b.level end
         end
       end
-      if support >= 2 then best, bestLevel = a.version, low end
+      if support >= Version.MIN_SENDERS then best, bestLevel = a.version, low end
     end
   end
   return best, bestLevel
@@ -209,7 +212,7 @@ function Version:Note(remote, level, sender)
   local db = DB()
   local order = self.p2p and Version.Compare(remote, self.p2p)
   if order and order <= 0 then
-    -- Two players show the remembered version again: keep it 30 more days,
+    -- A player shows the remembered version again: keep it 30 more days,
     -- once per session (decision 0108).
     if order == 0 and not self.confirmed then
       self.confirmed = true

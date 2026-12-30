@@ -6,10 +6,10 @@ local Economy = {}
 WF.Economy = Economy
 
 -- Gold, wood and food of this account's characters (docs/gathering.md,
--- decision 0048). Private and local: never sent on the channel. Caps from the
--- V1 balance sheet (decision 0047, tools/balance_sim.py BALANCE.inventoryCap).
+-- decision 0048). Private and local: never sent on the channel. Caps:
+-- UW-0046. Never lower one, nor raise one without reading modules/holdings.lua.
 local SCHEMA = 1
-local CAPS = { gold = 2000, wood = 1000, food = 1500 }
+local CAPS = { gold = 2000, wood = 3000, food = 2000 }
 local RESOURCES = { "gold", "wood", "food" }
 local MAX_CHARACTERS = 50
 

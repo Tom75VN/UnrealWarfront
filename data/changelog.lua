@@ -6,6 +6,21 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.5.1", date = "2026-12-31", sections = {
+    { "Gameplay", {
+      "Gathering: you can now carry 3,000 wood instead of 1,000, and 2,000 food instead of 1,500.",
+      "Gathering: a rich zone now holds up to 2.5 times more: 1,200 wood in Elwynn Forest instead of 480, 800 food in Westfall instead of 320.",
+      "Gathering: a poor zone now holds as little as 65%: 312 wood in Westfall instead of 480, 208 food in Hillsbrad Foothills instead of 320.",
+    } },
+    { "Changed", {
+      "Map: on Unreal Map's seamless map, you now see the areas of every zone on screen, not only one.",
+      "Map: on the seamless map, zooming out hides the colored areas but keeps every icon, up to the whole world. Zoom in to see the areas again.",
+      "Map: on the seamless map, icons, stock numbers and campaign stops get smaller as you zoom out, so the map stays readable.",
+      "Map: on the seamless map, campaign routes stay visible as you zoom closer, until about one zone fills the map.",
+      "Map: campaign route arrows are twice as large on the seamless map.",
+      "Update notice: meeting one player with a newer Warfront is now enough to tell you, instead of two.",
+    } },
+  } },
   { version = "0.5.0", date = "2026-12-30", sections = {
     { "Heads up", {
       "Update now: the new campaign takes place in new zones, and older versions cannot join it.",

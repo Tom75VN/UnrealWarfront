@@ -550,8 +550,32 @@ function Compat.MapView()
   return zoom, left, top, right, bottom, move
 end
 
--- unrealMap's seamless map zoomed out past its zone: the client still shows that
--- one zone, drawn at `scale` (below 1) with both continents around it. Returns
+-- unrealMap's seamless map with the markers of every zone on screen: its window (left,
+-- top, right, bottom, as shares of the shown zone's canvas and so reaching outside
+-- 0..1) and the real zoom, below 1 too. nil when only the shown zone has its markers.
+function Compat.ZonesWindow()
+  local map = native.unrealMap
+  local window = type(map) == "table" and map.MapWindow
+  if type(window) ~= "table" or type(window.SeamlessMarkers) ~= "function"
+      or type(window.SeamlessBox) ~= "function" then return nil end
+  local ok, left, top, right, bottom, zoom = pcall(window.SeamlessMarkers)
+  if not ok or type(left) ~= "number" or type(top) ~= "number" or type(right) ~= "number"
+      or type(bottom) ~= "number" or type(zoom) ~= "number" or zoom <= 0 then return nil end
+  return left, top, right, bottom, zoom
+end
+
+-- The rectangle of a zone (uiMapID) on that canvas: left, top, width, height, or nil.
+function Compat.ZoneBox(mapID)
+  local zone = ZONES[mapID]
+  if not zone then return nil end
+  local ok, left, top, width, height = pcall(native.unrealMap.MapWindow.SeamlessBox,
+    zone[2] == 1 and 1 or 0, zone[3], zone[4], zone[5], zone[6])
+  if not ok or type(left) ~= "number" or type(top) ~= "number" then return nil end
+  return left, top, width, height
+end
+
+-- unrealMap's seamless map: the client still shows one zone, drawn at `scale` (below 1
+-- once zoomed out past it) with both continents around it. Returns
 -- scale, the window (left, top, right, bottom) and the two continent maps'
 -- rectangles (left, top, width, height), all as shares of the zone's canvas and
 -- so reaching outside 0..1. nil on any other map.
@@ -581,9 +605,34 @@ function Compat.WideMap()
   local window = type(map) == "table" and map.MapWindow
   if type(window) ~= "table" or type(window.ZoomScale) ~= "function" then return nil end
   local ok, scale = pcall(window.ZoomScale)
-  if not ok or type(scale) ~= "number" or scale <= 0 or scale >= 1 then return nil end
+  if not ok or type(scale) ~= "number" or scale <= 0 then return nil end
+  -- From 1 on, any map is drawn so: only the seamless one has the continents around it.
+  if scale >= 1 and not Compat.SeamlessScale() then return nil end
   local readOk, wide = pcall(ReadWideMap, map, window, scale)
   return readOk and wide or nil
+end
+
+-- How large unrealMap's seamless map draws the shown zone, below 1 too (MapView never
+-- answers less than 1). nil on any other map.
+function Compat.SeamlessScale()
+  local map = native.unrealMap
+  local window = type(map) == "table" and map.MapWindow
+  if type(window) ~= "table" or type(window.ZoomScale) ~= "function"
+      or type(map.GetSeamlessEnabled) ~= "function" then return nil end
+  local ok, on = pcall(map.GetSeamlessEnabled)
+  if not ok or not on then return nil end
+  local scaleOk, scale = pcall(window.ZoomScale)
+  return scaleOk and type(scale) == "number" and scale > 0 and scale or nil
+end
+
+-- The size unrealMap's seamless map gives other addons' icons, 1 being their own: less
+-- the more ground it shows. 1 on any other map, or without that call.
+function Compat.SeamlessIconScale()
+  local map = native.unrealMap
+  local window = type(map) == "table" and map.MapWindow
+  if type(window) ~= "table" or type(window.SeamlessIconScale) ~= "function" then return 1 end
+  local ok, scale = pcall(window.SeamlessIconScale)
+  return ok and type(scale) == "number" and scale > 0 and scale or 1
 end
 
 -- The call that adds a switch to the layers menu of unrealMap's mobile world

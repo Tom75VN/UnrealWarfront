@@ -53,16 +53,18 @@ local function CursorOnCanvas(canvas, width, height)
   end
   local x = ((cursorX / scale) - left) / width * 100
   local y = (top - (cursorY / scale)) / height * 100
-  -- The wide seamless map shows more than its canvas.
-  if not Map.view.wide and (x < 0 or x > 100 or y < 0 or y > 100) then return nil end
+  -- The seamless map shows more than its canvas.
+  local campaign = Map.campaignRoutes.lineKey and Map.view.campaign
+  if not Map.view.wide and not Map.view.zones and not campaign
+      and (x < 0 or x > 100 or y < 0 or y > 100) then return nil end
   -- The zoomed canvas reaches outside the map's window.
-  if not InView(x / 100, y / 100) then return nil end
+  if not InView(x / 100, y / 100, campaign) then return nil end
   return x, y
 end
 
 local function ShowHoverPatches(entry, area, width, height)
   local records = entry.records
-  if not records then return end
+  if not records or entry.bare then return end
   entry.hoverTextures = entry.hoverTextures or {}
   local total = #records
   local index = 1
@@ -447,7 +449,8 @@ function Map:FindCampaignChevronAt(x, y, width, height)
     local hit = hits[index]
     local dx = mathAbs(x / 100 * width - hit.x)
     local dy = mathAbs(y / 100 * height - hit.y)
-    local keep, near = 11 * self.iconZoom, 9 * self.iconZoom
+    local scale = hit.scale
+    local keep, near = 11 * scale, 9 * scale
     if held and hit.key == held.key and dx <= keep and dy <= keep then return hit end
     if dx <= near and dy <= near then
       local distance = dx * dx + dy * dy
@@ -515,11 +518,11 @@ function Map:FindAreaAt(x, y, width, height)
       local area = self.areas[id]
       local entry = self.groups[id]
       if area and entry and entry.active and entry.iconShown
-          and area.mapKey == mapKey then
+          and (area.mapKey == mapKey or self.view.zones or self.view.far) then
         local reach = IconSize(area.type) * self.iconZoom * ICON_HIT_RATIO
         local reachX = reach / width * 100
         local reachY = reach / height * 100
-        local iconX, iconY = GetIconPosition(area)
+        local iconX, iconY = Map.OnCanvas(area.mapKey, GetIconPosition(area))
         if iconX and mathAbs(x - iconX * 100) <= reachX
             and mathAbs(y - iconY * 100) <= reachY then
           return id
@@ -534,10 +537,9 @@ function Map:FindAreaAt(x, y, width, height)
     local id = self.order[index]
     local area = self.areas[id]
     local entry = self.groups[id]
-    if area and entry and entry.active and entry.records
-        and area.mapKey == mapKey
-        and Contours.AreaContainsPoint(area, x, y) then
-      return id
+    if area and entry and entry.active and (entry.records or entry.bare) then
+      local areaX, areaY = Map.OnZone(area, mapKey, x, y)
+      if areaX and Contours.AreaContainsPoint(area, areaX, areaY) then return id end
     end
     index = index - 1
   end
@@ -648,6 +650,9 @@ function Map:UpdateHover()
 
   local campaignFront = self.enabled and overMap and x and y
     and self:FindCampaignFrontAt(x, y, width, height)
+  -- Among the zones' own icons, a stop with one keeps that place's tooltip.
+  local own = campaignFront and self.view.campaign and self.groups[campaignFront.id]
+  if own and own.active and own.iconShown then campaignFront = nil end
   if campaignFront then
     if self.hoverCampaignFront ~= campaignFront then
       self:ClearHover()
@@ -735,9 +740,9 @@ local function ShapeAreaAt(self, x, y)
   while index >= 1 do
     local id = self.order[index]
     local area = self.areas[id]
-    if area and area.enabled and area.mapKey == mapKey
-        and Contours.AreaContainsPoint(area, x, y) then
-      return id
+    if area and area.enabled then
+      local areaX, areaY = Map.OnZone(area, mapKey, x, y)
+      if areaX and Contours.AreaContainsPoint(area, areaX, areaY) then return id end
     end
     index = index - 1
   end
@@ -775,7 +780,7 @@ local function HoverMissReason(self, canvas, focus, shapeId, x, y, width, height
   local entry = self.groups[shapeId]
   if not entry then return "noEntry" end
   if not entry.active then return "inactive" end
-  if not entry.records then return entry.pending and "building" or "noRecords" end
+  if not entry.records and not entry.bare then return entry.pending and "building" or "noRecords" end
   local found = self:FindAreaAt(x, y, width, height)
   if hoverId and found == hoverId then return "icon:" .. hoverId end
   if found == shapeId then return "notApplied:" .. tostring(hoverId) end
@@ -915,8 +920,10 @@ function Map:PrepareLayer(first)
     view.settleAt = nil
     self.dirty = true
   end
-  if self:BuildCount() > 0 then
-    self:StepBuilds(true, 1.5)
+  -- First the refresh: it drops the shapes this zoom no longer shows.
+  if not first and self:BuildCount() > 0 then
+    -- Many zones: twice the share, so the map does not stay bare for long.
+    self:StepBuilds(true, self.view.zones and 3 or 1.5)
     return false
   end
   self.refreshNow = nil

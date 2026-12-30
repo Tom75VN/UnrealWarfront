@@ -14,10 +14,11 @@ WF.Holdings = Holdings
 --
 -- WarfrontDB.scopes[bucket].holdings = { schema, chars = { [name] = {
 --   s, n, v = {11}, o = {4}   -- this device's report, read by the companion
---   peers = { [stream] = { n, v } }, carry = {11} } } }
+--   peers = { [stream] = { n, v } }, carry = {11}, kept = {11} } } }
 -- v: gold, wood, food, the four units, then the four units already counted as
 -- War effort. o: the order numbers op, gop, sop, aop. carry: what the shown
 -- amounts cannot hold, above the cap (waiting) or below zero (still owed).
+-- kept: this device's share it does not report (SHARED).
 local SCHEMA = 1
 local TICK = 5
 local SLOTS = 11
@@ -29,6 +30,10 @@ local MAX_VALUE = 1000000
 local MAX_ORDER = 1000000000
 local MAX_WAITING = 3600
 local ORDERS = { "op", "gop", "sop", "aop" }
+-- Wood and food the devices report together at most: the limits of Warfront up to
+-- 0.5.0, which loses what it receives above twice these (UW-0046). The rest stays
+-- on the device that has it, and is reported as the others spend.
+local SHARED = { [2] = 1000, [3] = 1500 }
 
 local function GetGlobal(name)
   if WF.Compat and WF.Compat.Global then return WF.Compat.Global(name) end
@@ -88,6 +93,21 @@ local function Cap(i)
   if index > table.getn(WF.Army.ORDER) then index = index - table.getn(WF.Army.ORDER) end
   local unit = WF.Army.UNITS[WF.Army.ORDER[index]]
   return math.floor(WF.Army.RESERVE_CAPACITY / unit.size)
+end
+
+-- The part of this device's share to report, `reported` being its last one: what
+-- is reported is never taken back, or two devices would do so in turn. The Worker
+-- refuses more than four times a limit.
+local function Reported(i, own, others, reported)
+  if SHARED[i] then own = math.min(own, math.max(reported, SHARED[i] - others)) end
+  local most = 4 * (SHARED[i] or Cap(i))
+  return Clamp(own, -most, most)
+end
+
+-- What an older save still keeps, its last report being `before` and the newest one
+-- `after`: a rise came out of it, and a fall only comes once all of it is spent.
+local function StillKept(kept, before, after)
+  return after < before and 0 or math.max(0, kept - (after - before))
 end
 
 -- What the character holds here, waiting units included.
@@ -203,6 +223,7 @@ local function Clean(entry)
   entry.v = List(entry.v, SLOTS, -MAX_VALUE, MAX_VALUE) or Zeros(SLOTS)
   entry.o = List(entry.o, 4, 0, MAX_ORDER) or Zeros(4)
   entry.carry = List(entry.carry, SLOTS, -MAX_VALUE, MAX_VALUE) or Zeros(SLOTS)
+  entry.kept = List(entry.kept, SLOTS, 0, MAX_VALUE) or Zeros(SLOTS)
   local peers = {}
   if type(entry.peers) == "table" then
     local count = 0
@@ -248,18 +269,25 @@ function Holdings:Tick()
   local others = Others(entry.peers)
 
   -- This save is older than what this device already sent (restored copy,
-  -- lost session): take its own last share back.
+  -- lost session): take its own last share back, beside what it never sent.
   for index = 1, table.getn(rows) do
     local row = rows[index]
     if row.s == entry.s and row.n > entry.n then
+      for i = 1, SLOTS do
+        entry.kept[i] = StillKept(entry.kept[i], entry.v[i], row.v[i])
+        total[i] = row.v[i] + others[i] + entry.kept[i]
+      end
       entry.n, entry.v, entry.o = row.n, row.v, row.o
-      for i = 1, SLOTS do total[i] = row.v[i] + others[i] end
       MergeOrders(reserve, row.o)
     end
   end
 
   local own = {}
-  for i = 1, SLOTS do own[i] = Clamp(total[i] - others[i], -4 * Cap(i), 4 * Cap(i)) end
+  for i = 1, SLOTS do
+    local share = total[i] - others[i]
+    own[i] = Reported(i, share, others[i], entry.v[i])
+    entry.kept[i] = SHARED[i] and Clamp(share - own[i], 0, MAX_VALUE) or 0
+  end
   local changed = not Same(own, entry.v) or not Same(Orders(reserve), entry.o)
 
   local known = Count(entry.peers)

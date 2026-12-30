@@ -179,8 +179,8 @@ local function SegmentDistanceSquared(px, py, edge)
   return ex * ex + ey * ey
 end
 
-local function IsoPolygon(polygon, reach)
-  local cellPercent = MAP_SIZE / GRID
+local function IsoPolygon(polygon, reach, grid)
+  local cellPercent = MAP_SIZE / grid
   local rows = {}
   local minY, maxY = nil, nil
   local total = #polygon
@@ -197,7 +197,7 @@ local function IsoPolygon(polygon, reach)
     if not minY or low < minY then minY = low end
     if not maxY or high > maxY then maxY = high end
     local row = mathMax(0, mathFloor((low - reach) / Y_SCALE - 0.5))
-    local last = mathMin(GRID - 1, math.ceil((high + reach) / Y_SCALE - 0.5))
+    local last = mathMin(grid - 1, math.ceil((high + reach) / Y_SCALE - 0.5))
     while row <= last do
       rows[row] = rows[row] or {}
       rows[row][#rows[row] + 1] = edge
@@ -444,21 +444,24 @@ function Contours.AreaContainsPoint(area, x, y)
   return false
 end
 
-local function BuildPolygons(locations, vertices, padding, reach, shape, controlVertices)
+local function BuildPolygons(locations, vertices, padding, reach, shape, controlVertices, grid)
   local polygons = {}
   local shapes = Contours.ShapePolygons(
     locations, vertices, padding, shape, controlVertices)
   for index = 1, #shapes do
-    polygons[#polygons + 1] = IsoPolygon(shapes[index], reach or 0)
+    polygons[#polygons + 1] = IsoPolygon(shapes[index], reach or 0, grid)
   end
   return polygons
 end
 
-function Contours.BeginBuild(locations, vertices, shape, controlVertices)
+-- grid: the rows and columns of the map, GRID when left out. A map drawn small takes
+-- fewer: fewer strips, and an edge as thick on screen.
+function Contours.BeginBuild(locations, vertices, shape, controlVertices, grid)
+  grid = grid or GRID
   local patches = {}
   local reach = -PROFILE_D_MIN + 0.01
   local polygons = BuildPolygons(
-    locations, vertices, HULL_PADDING, reach, shape, controlVertices)
+    locations, vertices, HULL_PADDING, reach, shape, controlVertices, grid)
   local polygonTotal = #polygons
   if polygonTotal == 0 then
     return { patches = patches, done = true }
@@ -475,12 +478,13 @@ function Contours.BeginBuild(locations, vertices, shape, controlVertices)
 
   return {
     patches = patches,
+    grid = grid,
     reach = reach,
     polygons = polygons,
     polygonTotal = polygonTotal,
     active = {},
     row = mathMax(0, mathFloor((minY - reach) / Y_SCALE - 0.5)),
-    lastRow = mathMin(GRID - 1, math.ceil((maxY + reach) / Y_SCALE - 0.5)),
+    lastRow = mathMin(grid - 1, math.ceil((maxY + reach) / Y_SCALE - 0.5)),
     done = false,
   }
 end
@@ -525,7 +529,7 @@ function Contours.StepBuild(build, rowBudget)
     for rangeIndex = 1, #cellRanges do
       local range = cellRanges[rangeIndex]
       local firstX = mathMax(0, range[1])
-      local last = mathMin(GRID - 1, range[2])
+      local last = mathMin(build.grid - 1, range[2])
       local values = {}
       local count = 0
       local x = firstX

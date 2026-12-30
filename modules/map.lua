@@ -188,6 +188,10 @@ end
 -- 2026-12-22). Map.iconZoom holds that growth divided by the map's own zoom.
 Map.ICON_ZOOM = { power = 0.3, max = 1.8 }
 Map.iconZoom = 1
+-- Map.iconShare: what unrealMap's seamless map leaves of an icon's size when it shows a lot
+-- of ground (Compat.SeamlessIconScale), counted in iconZoom. Map.lineZoom is iconZoom
+-- without it, for the dotted lines: smaller dashes would only be more of them.
+Map.iconShare, Map.lineZoom = 1, 1
 -- Half-width of the icon hover square, as a share of the icon size (the art
 -- leaves a transparent margin, so the full 0.5 would catch empty corners).
 local ICON_HIT_RATIO = 0.4
@@ -422,30 +426,135 @@ Map.view = { zoom = 1, left = 0, top = 0, right = 1, bottom = 1 }
 -- Seconds without a move before the hidden layers are placed and shown again.
 local VIEW_SETTLE = 0.12
 
-local function InView(x, y)
+local function InView(x, y, window)
   local view = Map.view
-  local wide = view.wide
-  if wide then return x >= wide.left and x <= wide.right and y >= wide.top and y <= wide.bottom end
+  local seen = window or view.wide or view.zones
+  if seen then return x >= seen.left and x <= seen.right and y >= seen.top and y <= seen.bottom end
   return view.zoom <= 1 or (x >= view.left and x <= view.right and y >= view.top and y <= view.bottom)
 end
 
 -- unrealMap's seamless map stays on one zone however far it is zoomed out. Once
 -- its window shows this share of a continent map's width, it is drawn as a
 -- continent map (view "seamless"): Map.view.wide is then Compat.WideMap's answer.
+-- Closer, that answer is Map.view.campaign: the campaign route is drawn over the zones
+-- while the window is at least CAMPAIGN_YARDS wide. Below, about one zone fills it and the
+-- route is a line that leads nowhere (user, 2026-12-30). Yards, not the zoom of the shown
+-- zone: that zone follows the cursor, and the route would come and go with it.
 Map.WIDE_SHARE = 1 / 3
+Map.CAMPAIGN_YARDS = 4000
+local CONTINENT_YARDS = 35199.9 -- width of the azeroth map
 
 function Map:ReadWide()
   local compat = WF.Compat
   local wide = compat and type(compat.WideMap) == "function" and compat.WideMap() or nil
-  if wide and wide.right - wide.left < self.WIDE_SHARE * wide.places.azeroth[3] then wide = nil end
+  self.view.campaign = nil
+  if wide then
+    local share = (wide.right - wide.left) / wide.places.azeroth[3]
+    if wide.scale >= 1 or share < self.WIDE_SHARE then
+      if share * CONTINENT_YARDS >= self.CAMPAIGN_YARDS then self.view.campaign = wide end
+      wide = nil
+    end
+  end
   self.view.wide = wide
   return wide
+end
+
+-- Closer than that, unrealMap's seamless map shows the areas of every zone on screen
+-- (unless its own setting keeps to one zone). Map.view.zones is then the window and the
+-- real zoom, the rectangle of every zone on the shown zone's canvas (places) and those on
+-- screen (seen). Worked out again only when the map moved or shows another zone.
+-- On the continent map drawn farther out (view.wide), the same is Map.view.far: the places
+-- keep their icons there, around the campaign (Map:DrawFarIcons).
+Map.zonesView = { places = {}, seen = {}, boxes = {} }
+
+function Map:ReadZones(mapKey)
+  local view, compat = self.view, WF.Compat
+  local wide = view.wide
+  view.zones, view.far = nil, nil
+  if not mapKey or not compat or type(compat.ZonesWindow) ~= "function" then return nil end
+  local left, top, right, bottom, zoom = compat.ZonesWindow()
+  -- unrealMap's own setting keeps to one zone: that one alone has its icons.
+  local alone = not left
+  if alone then
+    if not wide then return nil end
+    left, top, right, bottom, zoom = wide.left, wide.top, wide.right, wide.bottom, wide.scale
+  end
+  local zones = self.zonesView
+  if wide then view.far = zones else view.zones = zones end
+  if zones.host == mapKey and zones.zoom == zoom and zones.left == left and zones.top == top
+      and zones.right == right and zones.bottom == bottom and zones.alone == alone then return view.zones end
+  zones.host, zones.zoom, zones.alone = mapKey, zoom, alone
+  zones.left, zones.top, zones.right, zones.bottom = left, top, right, bottom
+  zones.serial = (zones.serial or 0) + 1
+  for key, mapID in pairs(FOREVER_ZONE_IDS) do
+    local x, y, width, height
+    local box
+    if key == mapKey then
+      x, y, width, height = 0, 0, 1, 1
+    elseif not alone then
+      x, y, width, height = compat.ZoneBox(mapID)
+    end
+    if x then
+      box = zones.boxes[key] or {}
+      zones.boxes[key] = box
+      box[1], box[2], box[3], box[4] = x, y, width, height
+    end
+    zones.places[key] = box
+    zones.seen[key] = box and x < right and x + width > left and y < bottom and y + height > top or nil
+  end
+  return view.zones
+end
+
+-- On the seamless map, a zone drawn smaller than this (1: as on its own map) shows its
+-- icons without their areas: every strip on screen costs frame time. A zone narrower than
+-- AREA_WIDTH yards (Westfall) counts as that wide, or Duskwood would stay bare between
+-- Elwynn and Westfall. Unreal Homefront's ui/map.lua has the same numbers.
+Map.AREA_SIZE = 0.9
+Map.AREA_WIDTH = 3500
+local NO_RECORDS = {}
+
+function Map.AreasHidden(mapKey)
+  local view = Map.view
+  local zones = view.zones
+  local size = view.seamless or 1
+  if zones then
+    local box = zones.places[mapKey]
+    size = (box and box[3] or 1) * zones.zoom
+  elseif not view.seamless then
+    return false
+  end
+  local mapID = FOREVER_ZONE_IDS[mapKey]
+  local yards = mapID and WF.Compat.api.C_Map.GetMapWorldSize(mapID)
+  if yards and yards < Map.AREA_WIDTH then size = size * Map.AREA_WIDTH / yards end
+  return size < Map.AREA_SIZE
+end
+
+-- A point of a zone, as shares of its map, on the canvas of the shown zone.
+function Map.OnCanvas(mapKey, x, y)
+  local zones = Map.view.zones or Map.view.far
+  local box = zones and zones.places[mapKey]
+  if not box or not x then return x, y end
+  return box[1] + x * box[3], box[2] + y * box[4]
+end
+
+-- A point of that canvas, in percent, on the map of an area's zone; nil when the map
+-- does not show that zone.
+function Map.OnZone(area, mapKey, x, y)
+  local zones = Map.view.zones
+  if not zones or area.mapKey == mapKey then
+    if area.mapKey == mapKey then return x, y end
+    return nil
+  end
+  local box = zones.seen[area.mapKey] and zones.places[area.mapKey]
+  if not box then return nil end
+  return (x - box[1] * 100) / box[3], (y - box[2] * 100) / box[4]
 end
 
 -- What a drawing cropped to the window depends on: at zoom 1 and below nothing
 -- is cropped nor sized by the zoom, wherever the map stands.
 function Map:CropKey()
   local view = self.view
+  if view.zones then return view.zones.zoom, "zones" .. view.zones.serial end
   if view.zoom <= 1 then return 1, 0 end
   return view.zoom, view.move or 0
 end
@@ -874,20 +983,31 @@ local function LayoutKey(area)
   return table.concat(parts, "|")
 end
 
-local function StoreCache(key, patches)
+-- grid: a shape built coarser takes less of the limit.
+local function StoreCache(key, patches, grid)
   if Map.cache[key] then return Map.cache[key] end
   if Map.cacheCount >= CACHE_LIMIT then
     Map.cache = {}
     Map.cacheCount = 0
   end
   Map.cache[key] = patches
-  Map.cacheCount = Map.cacheCount + 1
+  Map.cacheCount = Map.cacheCount + (grid or Contours.GRID) / Contours.GRID
   return patches
 end
 
-local function BuildRecords(patches)
-  local records = {}
+-- The grid a zone's shapes are built on, from how large the zone is drawn (1: as on its
+-- own map): the steps stay near one unit on screen, and many zones stay cheap to draw.
+function Map.GridOf(size)
   local grid = Contours.GRID
+  if size <= 0.25 then return grid / 8 end
+  if size <= 0.5 then return grid / 4 end
+  if size <= 0.75 then return grid / 2 end
+  return grid
+end
+
+local function BuildRecords(patches, grid)
+  local records = {}
+  grid = grid or Contours.GRID
   local index = 1
   local total = #(patches or {})
   while index <= total do
@@ -1051,14 +1171,22 @@ function Map.StockFont(label, size)
 end
 
 local function SizeStockLabel(entry)
-  local label, zoom = entry.stockLabel, Map.view.zoom
-  if label.WarfrontZoom == zoom then return end
+  local label, zones = entry.stockLabel, Map.view.zones
+  local zoom = zones and zones.zoom or Map.view.zoom
+  -- On a map drawn smaller than its zone, the number and its bar keep their size through
+  -- the scale of their frame, and get smaller with their icon.
+  local grown = (zoom < 1 and 1 / zoom or 1) * Map.iconShare
+  if label.WarfrontZoom == zoom and (entry.labelScale or 1) == grown then return end
   local ok = pcall(function()
+    if (entry.labelScale or 1) ~= grown then
+      entry.labelFrame:SetScale(grown)
+      entry.labelScale = grown
+    end
     label.WarfrontFont = label.WarfrontFont or label:GetFontObject()
     local font = Map.StockFont(label, Map.StockFontSize()) or label.WarfrontFont
     if font then label:SetFontObject(font) end
     label:ClearAllPoints()
-    label:SetPoint("TOP", entry.icon, "BOTTOM", 0, 3 * Map.iconZoom)
+    label:SetPoint("TOP", entry.icon, "BOTTOM", 0, 3 * Map.iconZoom / grown)
   end)
   if ok then label.WarfrontZoom = zoom end
 end
@@ -1195,7 +1323,7 @@ local function PlaceIcon(entry, area, width, height)
     path = nil
   end
   entry.iconShown = false
-  local x, y = GetIconPosition(area)
+  local x, y = Map.OnCanvas(area.mapKey, GetIconPosition(area))
   if path and x and y and not InView(x, y) then path = nil end
   if not path then
     if entry.icon then HideObject(entry.icon) end
@@ -1240,8 +1368,19 @@ end
 -- Size factor of icons, nodes and route pieces for the current zoom, 1 on the
 -- whole map. Read before every layout.
 function Map:ApplyIconZoom()
-  local zoom, config = self.view.zoom, self.ICON_ZOOM
-  self.iconZoom = zoom > 1 and mathMin(config.max, zoom ^ config.power) / zoom or 1
+  local zones, config = self.view.zones, self.ICON_ZOOM
+  local zoom = zones and zones.zoom or self.view.zoom
+  if zones and zoom < 1 then
+    self.iconZoom = 1 / zoom -- the size it has on the whole zone
+  else
+    self.iconZoom = zoom > 1 and mathMin(config.max, zoom ^ config.power) / zoom or 1
+  end
+  self.lineZoom, self.iconShare = self.iconZoom, 1
+  -- Below its zone's size, one zone's icons alone already get smaller with the map.
+  if zones or self.view.wide or (self.view.seamless or 0) > 1 then
+    self.iconShare = self.view.iconShare or 1
+    self.iconZoom = self.iconZoom * self.iconShare
+  end
 end
 
 local function SetPatch(texture, left, right, top, bottom, frame, color, alpha, x, y, w, h)
@@ -1263,8 +1402,12 @@ local function PlacePatch(entry, texture, record, width, height, color, alpha)
   if not texture then return false end
   local left, top, right, bottom = record[1], record[2], record[3], record[4]
   local uLeft, uRight = record[5], record[6]
-  local view = Map.view
-  if view.zoom > 1 then
+  local view, box = Map.view.zones or Map.view, entry.box
+  if box then
+    left, right = box[1] + left * box[3], box[1] + right * box[3]
+    top, bottom = box[2] + top * box[4], box[2] + bottom * box[4]
+  end
+  if box or view.zoom > 1 then
     local cropLeft, cropRight = mathMax(left, view.left), mathMin(right, view.right)
     top, bottom = mathMax(top, view.top), mathMin(bottom, view.bottom)
     if cropRight <= cropLeft or bottom <= top then
@@ -1282,10 +1425,15 @@ local function PlacePatch(entry, texture, record, width, height, color, alpha)
 end
 
 -- How the window crops a strip: "in" whole, "out" hidden, nil cut by its edge.
-function Map.CropOf(record)
-  local view = Map.view
-  if view.zoom <= 1 then return "in" end
+-- box: the rectangle of its zone, with the areas of every zone (Map:ReadZones).
+function Map.CropOf(record, box)
+  local view = Map.view.zones or Map.view
+  if not box and view.zoom <= 1 then return "in" end
   local left, top, right, bottom = record[1], record[2], record[3], record[4]
+  if box then
+    left, right = box[1] + left * box[3], box[1] + right * box[3]
+    top, bottom = box[2] + top * box[4], box[2] + bottom * box[4]
+  end
   if left >= view.left and right <= view.right and top >= view.top and bottom <= view.bottom then
     return "in"
   end
@@ -1298,6 +1446,9 @@ end
 -- Whether the strips on the map were placed from the same records, at the same
 -- size and in the same colour; remembers the new ones.
 function Map.SamePlacing(entry, records, width, height, color, alpha)
+  local box = entry.box
+  local x, y, w, h = 0, 0, 1, 1
+  if box then x, y, w, h = box[1], box[2], box[3], box[4] end
   local last = entry.placing
   if not last then
     last = {}
@@ -1305,6 +1456,8 @@ function Map.SamePlacing(entry, records, width, height, color, alpha)
   end
   local same = last.records == records and last.width == width and last.height == height
     and last.r == color[1] and last.g == color[2] and last.b == color[3] and last.alpha == alpha
+    and last.x == x and last.y == y and last.w == w and last.h == h
+  last.x, last.y, last.w, last.h = x, y, w, h
   last.records, last.width, last.height = records, width, height
   last.r, last.g, last.b, last.alpha = color[1], color[2], color[3], alpha
   return same
@@ -1312,14 +1465,18 @@ end
 
 -- Returns the failures, the number of strips written and whether all are placed:
 -- `limit` strips at most when given, the next call goes on from there. After a move of the
--- map most strips are still whole, or still outside: those are left alone.
+-- map most strips are still whole, or still outside: those are left alone. A bare entry
+-- (Map.AreasHidden) has its icon and labels only; its records wait for the next zoom.
 local function ApplyEntry(entry, area, width, height, limit)
   if not entry or not entry.frame then return 0, 0, true end
-  local records = entry.records
+  local records = entry.bare and NO_RECORDS or entry.records
   if not records then return 0, 0, true end
   local failures, written = 0, 0
   local index = 1
   local total = #records
+  local zones = Map.view.zones
+  local box = zones and zones.places[area.mapKey] or nil
+  entry.box = box
   local same = Map.SamePlacing(entry, records, width, height, area.color, Map:AreaOpacity())
   local crops = entry.crops
   if not crops or not same then
@@ -1327,10 +1484,12 @@ local function ApplyEntry(entry, area, width, height, limit)
     entry.crops = crops
   end
   while index <= total do
-    local crop = Map.CropOf(records[index])
+    local crop = Map.CropOf(records[index], box)
     -- A strip cut by the edge is compared with the window it was cut for.
     if not crop then crop = Map.placeStamp or 0 end
-    if crops[index] ~= crop then
+    if crop == "out" and not entry.textures[index] then
+      crops[index] = crop -- never on screen yet: no texture for it
+    elseif crops[index] ~= crop then
       if limit and written >= limit then
         entry.shownTextures = mathMax(entry.shownTextures or 0, index)
         return failures, written, false
@@ -1385,14 +1544,15 @@ function Map:BuildCount()
   return self.buildTail - self.buildHead + 1
 end
 
-local function QueueBuild(entry, area, key)
+local function QueueBuild(entry, area, key, grid)
   entry.layoutKey = key
   entry.records = nil
   entry.pending = {
     key = key,
     areaId = area.id,
+    grid = grid,
     build = Contours.BeginBuild(
-      area.locations, area.vertices, area.shape, area.controlVertices),
+      area.locations, area.vertices, area.shape, area.controlVertices, grid),
   }
   if not entry.queued then
     entry.queued = true
@@ -1414,9 +1574,9 @@ function Map:StepBuildQueue()
     return false
   end
 
-  patches = StoreCache(pending.key, patches)
+  patches = StoreCache(pending.key, patches, pending.grid)
   if entry.pending == pending then
-    entry.records = BuildRecords(patches)
+    entry.records = BuildRecords(patches, pending.grid)
     entry.pending = nil
     -- Only this entry needs placing: Map:Refresh leaves the placed ones.
     entry.placedStamp = nil
@@ -2101,7 +2261,7 @@ local function PaintCampaignNode(routes, index, record)
   -- its holder's capital crown here.
   local capitalEmblem = record.capital and not active
   -- Outside the zoomed map's window nothing shows.
-  local outside = not InView(record.x, record.y)
+  local outside = not InView(record.x, record.y, Map.view.campaign)
   if outside or record.emblem or capitalEmblem then
     HideObject(shadow)
     HideObject(glow)
@@ -2554,9 +2714,31 @@ local function LayoutRun(run, tx, ty, width, height)
   return choice
 end
 
+-- The nodes of run as their own continent map places them, and that map's size. The
+-- seamless map chooses its bends there: they are shares of each segment, so the route keeps
+-- one shape at every zoom, whichever zone is shown, and is searched once.
+local function ContinentRun(run)
+  local width, height = GetCanvasSize(GetCanvas())
+  if not width then return nil end
+  local placed = {}
+  for index = 1, #run do
+    local area = run[index].area
+    local left, top, zoneWidth, zoneHeight = Map.ZoneOnContinent(area.mapKey)
+    local x, y = GetIconPosition(area)
+    if not left or not x then return nil end
+    placed[index] = { px = (left + x * zoneWidth) * width, py = (top + y * zoneHeight) * height }
+  end
+  return placed, width, height
+end
+
 -- Bezier controls of every segment of run, the chosen bends cached by node
 -- positions and map size (a search takes 17 to 48 ms).
-local function CampaignRunLayout(run, width, height)
+local function CampaignRunLayout(drawn, width, height)
+  local run = drawn
+  if Map.view.wide or Map.view.campaign then
+    local placed, mapWidth, mapHeight = ContinentRun(drawn)
+    if placed then run, width, height = placed, mapWidth, mapHeight end
+  end
   local tx, ty = CampaignTangents(run)
   local parts = {}
   for i = 1, #run do
@@ -2573,7 +2755,7 @@ local function CampaignRunLayout(run, width, height)
   local controls = {}
   for k = 1, #run - 1 do
     local bend = choice[k]
-    controls[k] = { LayoutControls(run, k, bend and bend[1], bend and bend[2], tx, ty,
+    controls[k] = { LayoutControls(drawn, k, bend and bend[1], bend and bend[2], tx, ty,
       bend and bend[3], bend and bend[4]) }
   end
   return controls
@@ -2616,15 +2798,25 @@ end
 local function DrawCampaignLine(list, used, frame, points, first, last, width, height)
   local path = ROUTE_ART.dash
   if not path then return used end
-  local step, size = CAMPAIGN_DASH_STEP * Map.iconZoom, ROUTE_ART.dashSize * Map.iconZoom
+  local window = Map.view.campaign
+  -- On a map drawn smaller than its zone the line keeps its size, with one zone's markers too:
+  -- at the canvas's own size it would run out of pieces.
+  local lineZoom = window and window.scale < 1 and 1 / window.scale or Map.lineZoom
+  local step, size = CAMPAIGN_DASH_STEP * lineZoom, ROUTE_ART.dashSize * lineZoom
   local at = step / 2
   for index = first + 1, last do
     local a, b = points[index - 1], points[index]
     local ux, uy, length = CampaignUnit(b.x - a.x, b.y - a.y)
     local cell = mathFloor(math.atan2(-uy, ux) / math.pi * 32 + 0.5) % 32
+    -- Zoomed in, most of the route lies outside the window: its steps are skipped at once.
+    if window and at <= length
+        and (mathMax(a.x, b.x) < window.left * width or mathMin(a.x, b.x) > window.right * width
+          or mathMax(a.y, b.y) < window.top * height or mathMin(a.y, b.y) > window.bottom * height) then
+      at = at + (mathFloor((length - at) / step) + 1) * step
+    end
     while at <= length do
       local x, y = a.x + ux * at, a.y + uy * at
-      if InView(x / width, y / height) then
+      if InView(x / width, y / height, window) then
         if used + 2 > CAMPAIGN_ROUTE_MAX_PIECES then return used end
         local outline = CampaignNodeTexture(list, used + 1, frame, "BACKGROUND", path)
         local core = CampaignNodeTexture(list, used + 2, frame, "BORDER", path)
@@ -2675,7 +2867,7 @@ local function LayoutCampaignChevrons(routes, frame, points, first, last, chevro
     else
       x, y, dx, dy = CampaignArcPoint(points, first, last, spec.reverse and 0.38 or 0.62)
     end
-    local arrow = ROUTE_ART.chevron and InView(x / width, y / height)
+    local arrow = ROUTE_ART.chevron and InView(x / width, y / height, Map.view.campaign)
       and CampaignNodeTexture(routes.arrows, arrowUsed + 1, frame, "OVERLAY", ROUTE_ART.chevron)
     if arrow then
       arrowUsed = arrowUsed + 1
@@ -2683,10 +2875,11 @@ local function LayoutCampaignChevrons(routes, frame, points, first, last, chevro
       local color = spec.color
       SetCampaignCell(arrow, mathFloor(math.atan2(-dy, dx) / (2 * math.pi) * 64 + 0.5) % 64)
       arrow:SetVertexColor(color[1], color[2], color[3], spec.alpha)
-      PlaceCampaignTexture(arrow, frame, x, -y, CAMPAIGN_CHEVRON_SIZE * Map.iconZoom)
+      local scale = Map.iconZoom * ((Map.view.wide or Map.view.campaign) and 2 or 1)
+      PlaceCampaignTexture(arrow, frame, x, -y, CAMPAIGN_CHEVRON_SIZE * scale)
       -- Hover point (canvas pixels) for the chevron tooltip.
       local hits = routes.chevronHits
-      hits[#hits + 1] = { x = x, y = y, side = spec.side, color = color,
+      hits[#hits + 1] = { x = x, y = y, scale = scale, side = spec.side, color = color,
         target = spec.target, key = spec.key }
     end
   end
@@ -2846,7 +3039,15 @@ function Map:RefreshCampaignRoutes(continentKey, width, height)
   -- The line only depends on the nodes' places and the window: its hundreds of
   -- pieces are placed again only when one of them moves.
   local cropZoom, cropMove = self:CropKey()
+  local campaign = self.view.campaign
   local lineKey = { continentKey, width, height, cropZoom, cropMove, self.revision }
+  if campaign then
+    lineKey[#lineKey + 1] = campaign.scale
+    lineKey[#lineKey + 1] = campaign.left
+    lineKey[#lineKey + 1] = campaign.top
+    lineKey[#lineKey + 1] = campaign.places.azeroth[1]
+    lineKey[#lineKey + 1] = campaign.places.azeroth[2]
+  end
   for routeIndex = 1, #(front.routes or {}) do
     lineKey[#lineKey + 1] = tostring(front.routes[routeIndex].id) .. #front.routes[routeIndex].nodes
   end
@@ -3139,13 +3340,19 @@ end
 -- every CONTINENT_INTERVAL seconds for the state of the fronts.
 local CONTINENT_INTERVAL = 1
 
-local function DrawContinent(self, view, width, height, showCampaign, showCamps, force)
-  local key = view .. "|" .. width .. "|" .. height .. "|" .. self.view.zoom .. "|" .. (self.view.move or 0)
+local function DrawContinent(self, view, width, height, showCampaign, showCamps, force, campaignZone)
+  local key = (campaignZone or view) .. "|" .. width .. "|" .. height .. "|" .. self.view.zoom
+    .. "|" .. (self.view.move or 0) .. "|" .. (self.view.campaign and self.view.campaign.scale or 0)
     .. "|" .. self.revision .. (showCampaign and "r" or "-") .. (showCamps and "c" or "-")
   local clock = GetGlobal("GetTime")
   local now = type(clock) == "function" and clock() or 0
   if not force and not self.dirty and self.continentDrawn == key
       and now >= self.continentAt and now - self.continentAt < CONTINENT_INTERVAL then
+    return
+  end
+  if campaignZone then
+    self:DrawCampaignRoutes(view, width, height)
+    self.continentDrawn, self.continentAt = key, now
     return
   end
   self.dirty = false
@@ -3160,14 +3367,103 @@ local function DrawContinent(self, view, width, height, showCampaign, showCamps,
   self.continentDrawn, self.continentAt = key, now
 end
 
+local function DrawZoneCampaign(self, mapKey, width, height, showCampaign, force)
+  if showCampaign and self.view.campaign then
+    DrawContinent(self, "seamless", width, height, true, false, force, mapKey)
+  elseif self.campaignRoutes.lineKey then
+    self:HideCampaignRoutes()
+  end
+end
+
+-- Whether the campaign drawn now has a node on that place: its icon is that node.
+function Map.OnCampaign(id)
+  local routes = Map.campaignRoutes
+  for index = 1, routes.nodeCount do
+    if routes.records[index].id == id then return true end
+  end
+  return false
+end
+
+-- The icons, without areas, of the places on the seamless map drawn as a continent map
+-- (Map.view.far), but for the War Camps and the nodes of the campaign, drawn there already.
+-- They hang on the canvas itself, unlike the continent layers: sizes as on its zones.
+function Map:DrawFarIcons(width, height, restamp)
+  local view, routes, ownCapital = self.view, self.campaignRoutes, OwnCapitalFaction()
+  local far, iconZoom, iconShare, lineZoom = view.far, self.iconZoom, self.iconShare, self.lineZoom
+  view.zones = far
+  self:ApplyIconZoom()
+  local last = self.farDrawn
+  if not last then
+    last = {}
+    self.farDrawn = last
+  end
+  if last.serial ~= far.serial or last.width ~= width or last.height ~= height or last.revision ~= self.revision
+      or last.capital ~= ownCapital or last.line ~= routes.lineKey or last.nodes ~= routes.nodeCount then
+    restamp = true
+    last.serial, last.width, last.height, last.revision = far.serial, width, height, self.revision
+    last.capital, last.line, last.nodes = ownCapital, routes.lineKey, routes.nodeCount
+  end
+  local placing = restamp or self.layoutPending
+  local stamp = self.placeStamp or 0
+  if restamp then
+    stamp = stamp + 1
+    self.placeStamp = stamp
+  end
+  if placing then UpdateLabelLevel() end
+  self.layoutPending = nil
+  self.visibleCount, self.visiblePatches, self.visibleIcons, self.failures = 0, 0, 0, 0
+  local budget = self.layerHidden and Map.LAYER_BUDGET or Map.PLACE_BUDGET
+  for index = 1, #self.order do
+    local id = self.order[index]
+    local area, entry = self.areas[id], self.groups[id]
+    local shown = entry and entry.active
+    if placing then
+      shown = area and area.enabled and area.type ~= "WAR_CAMP" and far.seen[area.mapKey]
+        and not Map.IsOwnCapital(area, ownCapital) and not Map.OnCampaign(id)
+    end
+    if shown then
+      entry = entry or GetEntry(id)
+      if entry then
+        entry.bare = true
+        if entry.pending then entry.pending, entry.layoutKey = nil, nil end
+        if entry.active and entry.placedStamp == stamp then
+          RefreshLevelIcon(entry, area)
+          PlaceStockLabel(entry, area)
+          Map.PaintZoneSiege(entry, area)
+        elseif budget > 0 then
+          entry.placeFailures = ApplyEntry(entry, area, width, height)
+          entry.placedStamp = stamp
+          budget = budget - 8
+        else
+          self.layoutPending, self.refreshNow = true, true
+        end
+        if entry.active then
+          self.failures = self.failures + (entry.placeFailures or 0)
+          self.visibleCount = self.visibleCount + 1
+          if entry.iconShown then self.visibleIcons = self.visibleIcons + 1 end
+        end
+      end
+    elseif entry and entry.active then
+      if self.hoverId == id then self:ClearHover() end
+      HideEntry(entry)
+    end
+  end
+  view.zones, self.iconZoom, self.iconShare, self.lineZoom = nil, iconZoom, iconShare, lineZoom
+end
+
 function Map:Refresh(force)
   self.refreshes = (self.refreshes or 0) + 1
   local canvas = GetCanvas()
   ApplyBaseLevel(canvas)
   local wide = self:ReadWide()
-  self:ApplyIconZoom()
   local mapName = GetCurrentMapFile()
   local mapKey = CanonicalMapName(mapName)
+  if not mapKey then self.view.campaign = nil end
+  local zones = self:ReadZones(mapKey)
+  local compat = WF.Compat
+  self.view.seamless = compat and type(compat.SeamlessScale) == "function" and compat.SeamlessScale() or nil
+  self.view.iconShare = compat and type(compat.SeamlessIconScale) == "function" and compat.SeamlessIconScale() or 1
+  self:ApplyIconZoom()
   local width, height = GetCanvasSize(canvas)
   local continentKey = not mapKey and CurrentContinentKey() or nil
   local probe = self.probe
@@ -3189,19 +3485,27 @@ function Map:Refresh(force)
       self.lastSignature, self.lastSignatureKey = "continent", view
       self.currentMap = view
     end
+    local restamp = force or self.dirty
     DrawContinent(self, view, width, height, showCampaign, showCamps, force)
+    if self.view.far and showCamps then
+      self:DrawFarIcons(width / wide.scale, height / wide.scale, restamp)
+      RecordCounts(self)
+    else
+      self.layoutPending = nil
+    end
     Kit.DrawRoutes(view, width, height)
     return true
   end
-  -- Zone map with Points of interest unchecked: only the travelling scouts
-  -- and armies.
-  if usable and mapKey and showUnits and self:Hidden() then
+  -- Zone map with Points of interest unchecked: the campaign and travelling units.
+  if usable and mapKey and not showCamps and (showUnits or showCampaign and self.view.campaign) then
     probe.branch = "units"
     if self.lastSignature ~= "units" or self.lastSignatureKey ~= mapKey then
       self:HideAll()
       self.lastSignature, self.lastSignatureKey = "units", mapKey
       self.currentMap = mapName
     end
+    DrawZoneCampaign(self, mapKey, width, height, showCampaign, force)
+    self.dirty = false
     Kit.DrawRoutes(mapKey, width, height)
     return true
   end
@@ -3213,8 +3517,10 @@ function Map:Refresh(force)
   probe.branch = "zone"
   -- Coming from a continent map: its layers go.
   if self.lastSignature == "continent" then self:HideAll() end
+  DrawZoneCampaign(self, mapKey, width, height, showCampaign, force)
 
   local ownCapital = OwnCapitalFaction()
+  local hostBare = Map.AreasHidden(mapKey)
 
   -- Compare the layout inputs field by field: no new string every refresh.
   -- A change of these places every group again (new stamp); otherwise only
@@ -3222,6 +3528,7 @@ function Map:Refresh(force)
   local sameBase = self.lastSignature == "zone" and self.lastSignatureKey == mapKey
     and self.lastWidth == width and self.lastHeight == height
     and self.lastRevision == self.revision and self.lastOwnCapital == ownCapital
+    and self.lastZones == (zones and zones.serial or nil) and self.lastBare == hostBare
   local stamp = self.placeStamp or 0
   local restamp = force or self.dirty or not sameBase
   -- Nothing new keeps its groups as they are.
@@ -3242,6 +3549,7 @@ function Map:Refresh(force)
   self.lastSignature, self.lastSignatureKey = "zone", mapKey
   self.lastWidth, self.lastHeight, self.lastRevision = width, height, self.revision
   self.lastOwnCapital = ownCapital
+  self.lastZones, self.lastBare = zones and zones.serial or nil, hostBare
   self.currentMap = mapName
   self.visibleCount = 0
   self.visiblePatches = 0
@@ -3257,27 +3565,38 @@ function Map:Refresh(force)
     local id = self.order[index]
     local area = self.areas[id]
     local entry = self.groups[id]
-    if area and area.enabled and area.mapKey == mapKey and not Map.IsOwnCapital(area, ownCapital) then
+    if area and area.enabled and (area.mapKey == mapKey or zones and zones.seen[area.mapKey])
+        and not Map.IsOwnCapital(area, ownCapital) then
       matched = matched + 1
       entry = entry or GetEntry(id)
       if entry then
-        local key = entry.layoutKey
-        if not key or entry.keyRevision ~= self.revision then
-          key = LayoutKey(area)
-          entry.keyRevision = self.revision
-        end
-        if entry.layoutKey ~= key then
-          local cached = self.cache[key]
-          if cached then
-            entry.layoutKey = key
-            entry.pending = nil
-            entry.records = BuildRecords(cached)
-            entry.placedStamp = nil
-          else
-            QueueBuild(entry, area, key)
+        local bare = Map.AreasHidden(area.mapKey)
+        entry.bare = bare
+        if bare then
+          -- A shape still being built is dropped, and asked for again once it shows.
+          if entry.pending then entry.pending, entry.layoutKey = nil, nil end
+        else
+          local key = entry.layoutKey
+          local grid = zones and Map.GridOf(zones.places[area.mapKey][3] * zones.zoom) or nil
+          if grid == Contours.GRID then grid = nil end
+          if not key or entry.keyRevision ~= self.revision or entry.grid ~= grid then
+            key = LayoutKey(area)
+            if grid then key = key .. "|grid" .. grid end
+            entry.keyRevision, entry.grid = self.revision, grid
+          end
+          if entry.layoutKey ~= key then
+            local cached = self.cache[key]
+            if cached then
+              entry.layoutKey = key
+              entry.pending = nil
+              entry.records = BuildRecords(cached, grid)
+              entry.placedStamp = nil
+            else
+              QueueBuild(entry, area, key, grid)
+            end
           end
         end
-        if not entry.records then
+        if not bare and not entry.records then
           if entry.active then HideEntry(entry) end
         elseif entry.active and entry.placedStamp == stamp then
           RefreshLevelIcon(entry, area)
@@ -3306,7 +3625,7 @@ function Map:Refresh(force)
         if entry.active then
           self.failures = self.failures + (entry.placeFailures or 0)
           self.visibleCount = self.visibleCount + 1
-          self.visiblePatches = self.visiblePatches + #entry.records
+          self.visiblePatches = self.visiblePatches + (bare and 0 or #entry.records)
           if entry.iconShown then self.visibleIcons = self.visibleIcons + 1 end
         end
       else

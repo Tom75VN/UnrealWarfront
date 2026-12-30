@@ -114,6 +114,9 @@ local function RoutePoint(area, mapKey)
   if not area or not area.enabled then return nil end
   local x, y = GetIconPosition(area)
   if not x or area.mapKey == mapKey then return x, y end
+  -- unrealMap's seamless map may show both continents.
+  local zones = Map.view.zones
+  if zones and zones.places[area.mapKey] then return Map.OnCanvas(area.mapKey, x, y) end
   -- Through the continent map, which every zone of the continent shares.
   local al, at, aw, ah, ac, aid = ZoneOnContinent(area.mapKey)
   local bl, bt, bw, bh, bc, bid = ZoneOnContinent(mapKey)
@@ -191,7 +194,8 @@ local function ViewPoint(area, view)
   if view == "world" then
     place = WorldPlace(continentKey, continentID)
   else
-    place = Map.view.wide and Map.view.wide.places[continentKey]
+    local window = Map.view.wide or Map.view.campaign
+    place = window and window.places[continentKey]
   end
   if not place then return nil end
   return place[1] + cx * place[3], place[2] + cy * place[4]
@@ -215,12 +219,12 @@ local function ClipEdge(p, q, t0, t1)
 end
 
 -- The shares [t0, t1] of the segment inside the 0-1 map (inside the window of the
--- wide seamless map, which reaches past it), or nil when none is.
+-- seamless map, which reaches past it), or nil when none is.
 local function ClipRoute(ax, ay, bx, by)
   local dx, dy = bx - ax, by - ay
   local left, top, right, bottom = 0, 0, 1, 1
-  local wide = Map.view.wide
-  if wide then left, top, right, bottom = wide.left, wide.top, wide.right, wide.bottom end
+  local seen = Map.view.wide or Map.view.zones
+  if seen then left, top, right, bottom = seen.left, seen.top, seen.right, seen.bottom end
   local t0, t1 = ClipEdge(-dx, ax - left, 0, 1)
   if t0 then t0, t1 = ClipEdge(dx, right - ax, t0, t1) end
   if t0 then t0, t1 = ClipEdge(-dy, ay - top, t0, t1) end
@@ -251,12 +255,12 @@ local function PaintDot(dot)
     local k = ROUTE_DOT_HOVER_LIGHTEN
     dot:SetVertexColor(color[1] + (1 - color[1]) * k, color[2] + (1 - color[2]) * k,
       color[3] + (1 - color[3]) * k, 1)
-    dot:SetWidth(ROUTE_DOT_HOVER_SIZE * Map.iconZoom)
-    dot:SetHeight(ROUTE_DOT_HOVER_SIZE * Map.iconZoom)
+    dot:SetWidth(ROUTE_DOT_HOVER_SIZE * Map.lineZoom)
+    dot:SetHeight(ROUTE_DOT_HOVER_SIZE * Map.lineZoom)
   else
     dot:SetVertexColor(color[1], color[2], color[3], Map:PathOpacity())
-    dot:SetWidth(ROUTE_DOT_SIZE * Map.iconZoom)
-    dot:SetHeight(ROUTE_DOT_SIZE * Map.iconZoom)
+    dot:SetWidth(ROUTE_DOT_SIZE * Map.lineZoom)
+    dot:SetHeight(ROUTE_DOT_SIZE * Map.lineZoom)
   end
 end
 
@@ -276,7 +280,7 @@ local function LayoutDots(frame, slot, first, width, height)
   local length = math.sqrt(dx * dx + dy * dy)
   if length <= 0 then return first end
   local color = SCOUT_COLORS[slot.record.fac]
-  local step = ROUTE_DOT_GAP * Map.iconZoom / length
+  local step = ROUTE_DOT_GAP * Map.lineZoom / length
   local k = math.ceil(slot.t0 / step)
   local t = k * step
   local used = first

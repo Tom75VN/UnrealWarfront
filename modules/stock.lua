@@ -18,16 +18,38 @@ local GATHER_TICK = 6 -- the sheet says 10 s
 local GATHER_AMOUNT = 5
 -- What one gatherer takes off a shared stock per minute: what the player is paid
 -- (decision UW-0026). A stock whose state comes from a build up to OLD_DRAIN_LAST
--- is followed at that build's own pace, so every client shows its authority's
--- stock. Changing the pace again needs one more such step.
+-- or SHARE_DRAIN_LAST is followed at that build's own pace, so every client shows
+-- its authority's stock. Changing the pace again needs one more such step.
 local DRAIN_PER_MINUTE = GATHER_AMOUNT * 60 / GATHER_TICK
 local OLD_DRAIN_PER_MINUTE = 30
 local OLD_DRAIN_LAST = "0.3.0"
+local SHARE_DRAIN_LAST = "0.5.0"
+-- The stock and the refill of an average zone. Lines carry a stock on this scale
+-- whatever the zone (decision UW-0047): never change these two without a new level.
 local TYPES = {
   GOLD_MINE = { capacity = 320, regen = 9, resource = "gold", name = "Gold" },
   FARM = { capacity = 320, regen = 9, resource = "food", name = "Food" },
   FOREST = { capacity = 480, regen = 14, resource = "wood", name = "Wood" },
 }
+-- What each zone is rich in, in percent: gold, wood, food. The potentials of Unreal
+-- Homefront (its data/world.lua); unrealCore/tools/test_core.lua compares them.
+local ZONES = {
+  Alterac = { 25, 30, 0 }, Arathi = { 20, 0, 65 }, Ashenvale = { 20, 65, 15 },
+  Aszhara = { 20, 50, 20 }, Badlands = { 35, 0, 10 }, Barrens = { 40, 20, 25 },
+  BlastedLands = { 40, 0, 10 }, BurningSteppes = { 35, 0, 0 }, Darkshore = { 15, 55, 20 },
+  DeadwindPass = { 40, 0, 0 }, Desolace = { 35, 0, 20 }, DunMorogh = { 20, 10, 15 },
+  Durotar = { 20, 0, 15 }, Duskwood = { 40, 35, 15 }, Dustwallow = { 20, 35, 45 },
+  EasternPlaguelands = { 35, 25, 0 }, Elwynn = { 20, 65, 15 }, Felwood = { 20, 65, 0 },
+  Feralas = { 20, 60, 20 }, Hilsbrad = { 20, 65, 0 }, Hinterlands = { 20, 55, 15 },
+  LochModan = { 20, 15, 15 }, Moonglade = { 0, 60, 40 }, Mulgore = { 20, 15, 65 },
+  Redridge = { 20, 0, 15 }, SearingGorge = { 35, 0, 0 }, Silithus = { 40, 0, 10 },
+  Silverpine = { 15, 55, 20 }, StonetalonMountains = { 20, 65, 0 }, Stranglethorn = { 35, 45, 10 },
+  SwampOfSorrows = { 20, 30, 50 }, Tanaris = { 45, 0, 15 }, Teldrassil = { 0, 65, 35 },
+  ThousandNeedles = { 40, 0, 10 }, Tirisfal = { 20, 15, 50 }, UngoroCrater = { 25, 45, 30 },
+  WesternPlaguelands = { 15, 15, 50 }, Westfall = { 20, 0, 65 }, Wetlands = { 20, 15, 55 },
+  Winterspring = { 35, 40, 0 },
+}
+local ORDER = { gold = 1, wood = 2, food = 3 }
 -- One line per gatherer every 30 s (decision UW-0007): the authority's X says it
 -- is present, the others send P with the R cadence (75 s lifetime).
 local PRESENCE_INTERVAL = 30
@@ -103,9 +125,37 @@ function Stock:Resource(id)
   return nil
 end
 
+-- What a place holds, in percent of an average zone: 65 where the zone has none of
+-- the resource, 100 at 25, 250 from 65 upwards (decision UW-0047).
+function Stock.Percent(potential)
+  if potential < 25 then return 65 + 35 * potential / 25 end
+  return 100 + 150 * (math.min(potential, 65) - 25) / 40
+end
+
+-- capacity and regen are those of the zone: every place refills in the same time.
+local infos = {} -- [type][map]
 function Stock:Info(id)
   local area = self:Resource(id)
-  return area and TYPES[area.type] or nil
+  if not area then return nil end
+  local kind, map = infos[area.type], area.map or ""
+  if not kind then kind = {}; infos[area.type] = kind end
+  if not kind[map] then
+    local base, zone = TYPES[area.type], ZONES[map]
+    local capacity = math.floor(base.capacity * Stock.Percent(zone and zone[ORDER[base.resource]] or 25) / 100 + 0.5)
+    kind[map] = { capacity = capacity, regen = base.regen * capacity / base.capacity, base = base.capacity,
+      resource = base.resource, name = base.name }
+  end
+  return kind[map]
+end
+
+-- A stock on the scale of the lines, and back. Rounded up on the way out: what is
+-- not empty never reads 0, and a relayed stock stays the same.
+function Stock.ToLine(stock, info)
+  return math.ceil(stock * info.base / info.capacity)
+end
+
+function Stock.FromLine(units, info)
+  return math.floor(units * info.capacity / info.base)
 end
 
 function Stock:GetState(id)
@@ -120,18 +170,25 @@ function Stock:GetState(id)
   return st
 end
 
--- True when a line of this addon version counts the stock the old way.
+-- What a gatherer takes a minute, on the scale of the lines, for an older version;
+-- nil for one that counts as this one.
 local function OldDrain(version)
-  local order = version and WF.Version and WF.Version.Compare(version, OLD_DRAIN_LAST)
-  return order ~= nil and order <= 0
+  local compare = version and WF.Version and WF.Version.Compare
+  local order = compare and compare(version, OLD_DRAIN_LAST)
+  if order and order <= 0 then return OLD_DRAIN_PER_MINUTE end
+  order = compare and compare(version, SHARE_DRAIN_LAST)
+  return order and order <= 0 and DRAIN_PER_MINUTE or nil
+end
+
+local function Drain(oldDrain, info)
+  return oldDrain and oldDrain * info.capacity / info.base or DRAIN_PER_MINUTE
 end
 
 -- Units per minute. A gathered stock refills only once nobody gathers, so each +5
--- paid is 5 less in the stock; an old authority still refills it meanwhile.
+-- paid is 5 less in the stock; the oldest authority still refills it meanwhile.
 local function Rate(st, info)
   if st.n <= 0 then return info.regen end
-  if st.oldDrain then return info.regen - OLD_DRAIN_PER_MINUTE * st.n end
-  return -DRAIN_PER_MINUTE * st.n
+  return (st.oldDrain == OLD_DRAIN_PER_MINUTE and info.regen or 0) - Drain(st.oldDrain, info) * st.n
 end
 
 -- stock(t) = clamp(stock + Rate x elapsed / 60): every client extrapolates the
@@ -183,7 +240,8 @@ function Stock:SendState(st, age)
   local status = here and here.id == st.id and here.status
   local code = status == "IN" and "I" or status == "NC" and "N" or "O"
   local faction = WF.Capture and WF.Capture:MyFaction() or "H"
-  return self:Send("X", st.id .. "," .. st.epoch .. "," .. st.seq .. "," .. st.stock .. "," .. st.n
+  local units = Stock.ToLine(st.stock, self:Info(st.id))
+  return self:Send("X", st.id .. "," .. st.epoch .. "," .. st.seq .. "," .. units .. "," .. st.n
     .. "," .. Floor(age or 0) .. "," .. faction .. "," .. code, "X," .. st.id)
 end
 
@@ -377,7 +435,7 @@ function Stock:ParseState(parts)
     id = parts[1],
     epoch = Int(parts[2], WF.Serial.MAX),
     seq = Int(parts[3], 100000000),
-    stock = Int(parts[4], info.capacity),
+    stock = Int(parts[4], info.base),
     n = Int(parts[5], MAX_GATHERERS),
     age = Int(parts[6], 3600),
     faction = parts[7],
@@ -385,6 +443,7 @@ function Stock:ParseState(parts)
   }
   if not f.epoch or not f.seq or not f.stock or not f.n or not f.age then return nil, "bad X number" end
   if not FACTION_KEYS[f.faction] or not f.status then return nil, "bad X sender" end
+  f.stock = Stock.FromLine(f.stock, info)
   return f
 end
 
@@ -395,7 +454,7 @@ function Stock:CheckPlausible(st, f, now)
   if f.stock > st.stock + info.regen * elapsed / 60 + PLAUSIBILITY_SLACK then
     return false, "implausible stock rise"
   end
-  local drain = f.oldDrain and OLD_DRAIN_PER_MINUTE or DRAIN_PER_MINUTE
+  local drain = Drain(f.oldDrain, info)
   if f.stock < st.stock - drain * MAX_GATHERERS * elapsed / 60 - PLAUSIBILITY_SLACK then
     return false, "implausible stock drop"
   end
@@ -479,7 +538,7 @@ function Stock:OnMessage(kind, parts, sender, now)
   if kind == "X" then
     local f, err = self:ParseState(parts)
     if not f then return self:Reject(err, sender) end
-    f.oldDrain = OldDrain(WF.Capture.lineVersion) or nil
+    f.oldDrain = OldDrain(WF.Capture.lineVersion)
     return self:OnStateMessage(sender, f, now)
   end
   if kind == "Q" and id == SYNC_QUERY then
@@ -601,6 +660,7 @@ end
 
 -- Stocks below capacity survive /reload and logout, so a reload never refills
 -- a mine; they are restored with n = 0 and never relayed nor broadcast as such.
+-- Saved on the scale of the lines, which every version reads the same way.
 function Stock:Save(now)
   if not self.loaded then self:Load() end
   if not self.loaded then return end
@@ -621,7 +681,7 @@ function Stock:Save(now)
       if level < info.capacity or st.n > 0 then
         local entry = stocks[id]
         if type(entry) ~= "table" then entry = {}; stocks[id] = entry end
-        entry.stock, entry.t, entry.epoch = level, wall, st.epoch
+        entry.stock, entry.t, entry.epoch = Stock.ToLine(level, info), wall, st.epoch
       end
     end
   end
@@ -635,7 +695,7 @@ function Stock:Load()
     local info = self:Info(id)
     local stock, t = type(entry) == "table" and tonumber(entry.stock), type(entry) == "table" and tonumber(entry.t)
     if info and stock and t and stock >= 0 then
-      local level = math.min(info.capacity, Floor(stock) + Floor(info.regen * math.max(0, wall - t) / 60))
+      local level = math.min(info.capacity, Stock.FromLine(Floor(stock), info) + Floor(info.regen * math.max(0, wall - t) / 60))
       local st = self:GetState(id)
       if level < info.capacity and not st.known then
         st.stock, st.at, st.n = level, now, 0
