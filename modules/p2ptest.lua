@@ -96,9 +96,9 @@ local burstState
 local sizeSweepState
 local preparedChatState
 local channelMonitorState
-local burstFrame = CreateFrame("Frame", "WarfrontP2PBurstFrame", UIParent)
-local sizeSweepFrame = CreateFrame("Frame", "WarfrontP2PSizeSweepFrame", UIParent)
-local channelMonitorFrame = CreateFrame("Frame", "WarfrontP2PChannelMonitorFrame", UIParent)
+local burstFrame = CreateFrame("Frame", "WarfrontP2PBurstFrame", WorldFrame)
+local sizeSweepFrame = CreateFrame("Frame", "WarfrontP2PSizeSweepFrame", WorldFrame)
+local channelMonitorFrame = CreateFrame("Frame", "WarfrontP2PChannelMonitorFrame", WorldFrame)
 local preparedChatFrame = CreateFrame("Frame", "WarfrontP2PPreparedChatFrame", UIParent)
 
 local function Upper(value)

@@ -815,7 +815,7 @@ end
 -- Wiring ------------------------------------------------------------------------------
 
 if CreateFrame then
-  local frame = CreateFrame("Frame", "WarfrontGroupFinderFrame", UIParent)
+  local frame = CreateFrame("Frame", "WarfrontGroupFinderFrame", WorldFrame)
   frame:SetScript("OnUpdate", function()
     local ok, err = pcall(GF.Tick, GF, Now())
     if not ok and WF.RecordError then WF.RecordError("group finder", err) end

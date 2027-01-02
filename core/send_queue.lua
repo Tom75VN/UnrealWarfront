@@ -248,6 +248,6 @@ function SendQueue:Summary()
 end
 
 if CreateFrame then
-  frame = CreateFrame("Frame", "WarfrontSendQueueFrame", UIParent)
+  frame = CreateFrame("Frame", "WarfrontSendQueueFrame", WorldFrame)
   frame:SetScript("OnUpdate", nil)
 end

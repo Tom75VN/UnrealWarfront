@@ -330,7 +330,7 @@ function Version:Summary()
 end
 
 if CreateFrame then
-  frame = CreateFrame("Frame", "WarfrontVersionFrame", UIParent)
+  frame = CreateFrame("Frame", "WarfrontVersionFrame", WorldFrame)
   frame:SetScript("OnUpdate", nil)
 end
 

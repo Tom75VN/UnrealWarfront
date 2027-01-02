@@ -579,9 +579,9 @@ function Ticket:Command(rest)
 end
 
 if CreateFrame then
-  frame = CreateFrame("Frame", "WarfrontTicketFrame", UIParent)
+  frame = CreateFrame("Frame", "WarfrontTicketFrame", WorldFrame)
   frame:SetScript("OnUpdate", nil)
-  local ticker = CreateFrame("Frame", "WarfrontTicketTicker", UIParent)
+  local ticker = CreateFrame("Frame", "WarfrontTicketTicker", WorldFrame)
   local elapsed = 0
   ticker:SetScript("OnUpdate", function(_, delta)
     elapsed = elapsed + (delta or 0)

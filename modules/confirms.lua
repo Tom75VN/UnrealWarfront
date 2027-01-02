@@ -329,7 +329,7 @@ end
 -- Wiring ------------------------------------------------------------------------------
 
 if CreateFrame then
-  local frame = CreateFrame("Frame", "WarfrontConfirmsFrame", UIParent)
+  local frame = CreateFrame("Frame", "WarfrontConfirmsFrame", WorldFrame)
   frame:SetScript("OnUpdate", function()
     local ok, err = pcall(C.Tick, C, Now())
     if not ok and WF.RecordError then WF.RecordError("confirms", err) end

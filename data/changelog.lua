@@ -6,6 +6,12 @@ Warfront = Warfront or {}
 -- (tools/check_locales.py); the first version is the .toc version
 -- (tools/smoke.py). 0.1.0 keeps one line: its full list is the launch.
 Warfront.Changelog = {
+  { version = "0.5.2", date = "2027-01-02", sections = {
+    { "Fixed", {
+      "Map: part of Warfront paused while the full-screen map hid the rest of the interface. It now keeps running.",
+      "Players Online: more players now show their faction emblem, as soon as they have spoken in any chat channel.",
+    } },
+  } },
   { version = "0.5.1", date = "2026-12-31", sections = {
     { "Gameplay", {
       "Gathering: you can now carry 3,000 wood instead of 1,000, and 2,000 food instead of 1,500.",

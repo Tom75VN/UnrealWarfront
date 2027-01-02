@@ -334,7 +334,8 @@ local function OnUpdate(_, delta)
   -- (api.gettime_zero_at_entering_world): HINT_DELAY starts with the clock.
   if not Companion.activeAt and now > 0 then Companion.activeAt = now end
   Companion:Poll(now)
-  Companion:Nudge(now, WF.Epoch and WF.Epoch() or 0)
+  -- A rare chat line: not while the world map hides the chat with the HUD.
+  if UIParent:IsShown() then Companion:Nudge(now, WF.Epoch and WF.Epoch() or 0) end
 end
 
 local function OnEnteringWorld()
@@ -342,7 +343,7 @@ local function OnEnteringWorld()
 end
 
 if type(CreateFrame) == "function" then
-  local ok, frame = pcall(CreateFrame, "Frame", nil, UIParent)
+  local ok, frame = pcall(CreateFrame, "Frame", nil, WorldFrame)
   if ok and frame and frame.SetScript then frame:SetScript("OnUpdate", OnUpdate) end
 end
 if WF.RegisterEvent then

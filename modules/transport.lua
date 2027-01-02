@@ -1291,6 +1291,7 @@ local sideCount = 0
 local function RaceSide(race)
   return type(race) == "string" and RACE_SIDES[string.upper((string.gsub(race, "[%s%-]", "")))] or nil
 end
+Transport.RaceSide = RaceSide
 
 local function NoteSide(identity, race)
   local side = RaceSide(race)
@@ -2006,6 +2007,6 @@ if WF.RegisterEvent then
 end
 
 if CreateFrame then
-  local frame = CreateFrame("Frame", "WarfrontTransportFrame", UIParent)
+  local frame = CreateFrame("Frame", "WarfrontTransportFrame", WorldFrame)
   frame:SetScript("OnUpdate", function() Transport:Tick(Now()) end)
 end

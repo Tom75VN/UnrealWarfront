@@ -225,6 +225,7 @@ local function OnEnteringWorld()
 end
 
 if type(CreateFrame) == "function" then
+  -- Under UIParent on purpose: the window waits for the HUD the world map hides.
   local ok, ticker = pcall(CreateFrame, "Frame", nil, UIParent)
   if ok and ticker and ticker.SetScript then ticker:SetScript("OnUpdate", OnUpdate) end
 end

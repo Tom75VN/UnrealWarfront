@@ -197,7 +197,7 @@ if WF.RegisterEvent then
 end
 
 if CreateFrame then
-  local frame = CreateFrame("Frame", "WarfrontTrafficFrame", UIParent)
+  local frame = CreateFrame("Frame", "WarfrontTrafficFrame", WorldFrame)
   frame:SetScript("OnUpdate", function()
     local now = Now()
     if not Traffic.sampledAt or now - Traffic.sampledAt >= 1 then Traffic:Sample(now) end

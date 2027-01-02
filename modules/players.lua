@@ -8,6 +8,7 @@ local WF = Warfront
 --     CHAT_MSG_CHANNEL_LIST lines (text "name, *name, @name"). Asked only
 --     while the Players page is open; the client has no channel roster API;
 --   * players heard on the channel stay listed for HEARD_TTL seconds.
+-- A line on any chat channel also tells its author's faction, by its race.
 -- Faction details are display only. The ones seen are saved, so the flag of a
 -- player met before shows at once:
 --   WarfrontDB.playerFactions = { schema = 1,
@@ -39,6 +40,9 @@ local Players = {
   info = {},
   heard = {}, -- name -> time of the last line
   heardCount = 0,
+  -- name -> faction of anyone who spoke on any chat channel this session.
+  races = {},
+  raceCount = 0,
   listed = {}, -- name -> true, from the last member list
   listAt = nil,
   me = nil,
@@ -219,13 +223,28 @@ function Players:HearFaction(sender, side, session, sequence, now)
   return true, newcomer
 end
 
+-- The side the server wrote beside the author of a line, on any channel. It does
+-- not list anyone; only a player already listed, heard or saved is written now.
+function Players:HearRace(author, side)
+  local name, faction = Players.CleanName(author), SIDES[side]
+  if not name or not faction then return end
+  if not self.races[name] then
+    if self.raceCount >= self.MAX_NAMES then self.races, self.raceCount = {}, 0 end
+    self.raceCount = self.raceCount + 1
+  end
+  self.races[name] = faction
+  local list = self:SavedList()
+  if self.heard[name] or self.listed[name] or (list and list[name]) then self:Remember(name, faction) end
+end
+
 -- What this session shows; false when the claims for a name disagree.
 function Players:SeenFaction(name, now)
   local localFaction = self.localFactions[name]
   if localFaction then return localFaction end
   local info = self.info[name]
+  local race = info and info.faction or self.races[name]
+  if race then return race end
   if not info then return nil end
-  if info.faction then return info.faction end
   local alliance = info.A ~= nil and now - info.A.at <= self.HEARD_TTL
   local horde = info.H ~= nil and now - info.H.at <= self.HEARD_TTL
   if alliance ~= horde then return alliance and SIDES.A or SIDES.H end
@@ -345,6 +364,10 @@ function Players:Read(now)
   local myFaction = self:KnowMyself()
   if self:Joined() then Add(self.me) end
   self:ReadLocalFactions(seen, tags, myFaction)
+  for index = 1, #names do
+    local faction = self.races[names[index]]
+    if faction then self:Remember(names[index], faction) end
+  end
   for name, faction in pairs(self.localFactions) do self:Remember(name, faction) end
   table.sort(names)
   self.names, self.tags, self.count = names, tags, #names
@@ -384,5 +407,12 @@ end
 if WF.RegisterEvent then
   WF.RegisterEvent("CHAT_MSG_CHANNEL_LIST", function(_, text, _, _, numbered, _, _, _, _, base)
     if Players.IsChannel(base) or Players.IsChannel(numbered) then Players:OnList(text) end
+  end)
+  -- 2 the author, 11 its race. Frequent: a known author returns at once.
+  WF.RegisterEvent("CHAT_MSG_CHANNEL", function(_, _, author, _, _, _, _, _, _, _, _, race)
+    if type(author) ~= "string" or type(race) ~= "string" or race == "" or Players.races[author] then return end
+    local transport = WF.Transport
+    local side = transport and transport.RaceSide and transport.RaceSide(race)
+    if side then Players:HearRace(author, side) end
   end)
 end

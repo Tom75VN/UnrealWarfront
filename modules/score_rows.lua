@@ -435,7 +435,7 @@ end
 -- Wiring ------------------------------------------------------------------------------
 
 if CreateFrame then
-  local frame = CreateFrame("Frame", "WarfrontScoreRowsFrame", UIParent)
+  local frame = CreateFrame("Frame", "WarfrontScoreRowsFrame", WorldFrame)
   frame:SetScript("OnUpdate", function()
     local ok, err = pcall(SR.Tick, SR, Now())
     if not ok and WF.RecordError then WF.RecordError("score rows", err) end
